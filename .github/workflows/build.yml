@@ -1,5 +1,15 @@
 # Maintenance Camera (Android, offline). The whole project lives in this one file.
-# Edit it on GitHub -> Commit -> APK appears in Releases in 3-5 min.
+# Edit it on GitHub -> Commit -> new APK appears in Releases in 3-5 min,
+# phones see the yellow "New version available" bar and install it with one tap.
+#
+# PROTECTION
+# - The signing key is NOT in this file. It is kept in GitHub:
+#   Settings -> Secrets and variables -> Actions -> KEYSTORE_B64 and KEYSTORE_PASSWORD.
+# - The build stops if the APK is signed with any other key than EXPECTED_CERT
+#   (otherwise phones would refuse the update).
+# - A SHA-256 checksum is published next to the APK; the app checks it, the package name,
+#   the version and the signature before Android's installer opens.
+# - GitHub actions are pinned to exact versions, the key file is deleted right after the build.
 name: Build Maintenance Camera APK
 
 on:
@@ -10,23 +20,38 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: build-apk
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      APK: MaintenanceCamera.apk
+      KEY_ALIAS: maintcam
+      # SHA-256 of the signing certificate (public, not secret). Change only together with the key.
+      EXPECTED_CERT: e10670bd32d006704b41b617015b6d90184b5fa93f4e514cd4ddabadff453726
     steps:
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with:
           gradle-version: '8.11.1'
 
       - name: Write project files
         run: |
-          mkdir -p app/src/main/java/com/ship/maintcam app/src/main/assets app/src/main/res/drawable
-          echo 'MIIKGAIBAzCCCcIGCSqGSIb3DQEHAaCCCbMEggmvMIIJqzCCBbIGCSqGSIb3DQEHAaCCBaMEggWfMIIFmzCCBZcGCyqGSIb3DQEMCgECoIIFQDCCBTwwZgYJKoZIhvcNAQUNMFkwOAYJKoZIhvcNAQUMMCsEFGQlvcqan1M5i838A6LEUIwSvZihAgInEAIBIDAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBKgQQpM92xCOCcxYZhAmVNdlevQSCBNDXnmcoUxCr/3ViZ/Eow9hRX58MLiUG2S2x4KPov3e2FyQopH4VBrfJXRgrAPXTQNNAW6N9lv14LRQDLyYC+boyT2d/bPO3+wNqAoBSnDQi+d3BzSfoHl71H+XJwHGbNsxy6IUK8KZRbwTPy7DzS/vF43WPAUE7Cyd1Q1mwWKbkzXYGZpReuKHA84W2DfaiOBNOTQ6rRPx39ajH3cPpxo4CiVyZEIx7YtWYTwp9sECav4lBKBLdVIMi/IHnvlEy/Qmtwj6hZ/7Ca9Vife8BWVm5qtC8J11g+WjdRpzFQHf8EwgasH+idz0amRRxtAWTpxScar8Yz4Pg0Un2WxpA3M+gLv0l537U89Zl/M4UWwNR9j/4EyVGFFUUGgY8WxH9xAYn+EDPvxnxcSa9vQz3mcTo8qyYscNupCK85vo7kqYr7KKjAp3sz6ISVF24iIWijGpgd9+ya4kGvGGK2EjHVQZawxkTZ2+KZ+cftJPhCr87DeBsxgcd2mCVoeXnOXVIvgxwecxbsEAQEbYPz+uTqJDPM232dr4Ya9hkNb/ekOSoa4zv1tiukram0BP4S1Z3yb7wbeoEXzEFLSgmh4kpf+1U9N8qO9QLv0Ct416AxcQsEJvpiNzoEbmBj5IGX0KdnIk4L1xk4uGHboCFZVwP4Hh6ibpblbJJrDTJ8wGC1kcW7zpaap7P6rika4icBHpQ7i3Q9DotHKYV5TSkjxZpiB7VUnzJesLSlbnlZtCEw9zZACtPmBu60haY15yd7xIQLOWI7S3pA91HNZe1NnG6Vu1ZPUCDHo15l0Ih8EWkneXtk4/NotJxo1S7MZDsiiPzTGCa4PMCpV8wr5HLDlPdUx16o+R91Eqf/QDrF4ZtBGtDx+g6rSUVXMR6Xz3sxmIh8t4yHpS78YgcjWRx4NvTKF37Vy9UycMrZJRK5CXe0WoVVf0hysF1zCxhq7hYB8BYvRv+JUslIpQoxH+GJFjZnqHSwCCsnXyqngxUcjiIvEE0+SX4sLGLUvkDLIQ6nJhPetdviad8ngicRLTW3s+rge0wagFCLvbgpGv1/pKBffWClbE+wsU4Eb0vswgjkM1OHroU+52l+315HEg7GaauNhlB2wjA4JmGkYiQHjOp6y4KiqZbF8sG4nnvY90ex86Rl37AahnxRz4H8LP5v/BFzjH9+Yx7eIg6tRFU0DMkmWVYqnj9XM1o/tXNHh1HG9YfLFMzcuHzFOD+gO4hpzVhjTMlNyRztZa6KmiWF0xmapQAD0Y+VwJ7dNxQYUhWmOWdVcQwk9W6s2ieuSnnsvO03hwgl0f4A+gWDxHwl5ZmFbsxiaRlL6y/+Fr9JjKJlny11lC99gmf1xywWr7lQNyKRqlgg5bYOB0/nF3DVwayDkSmLuHjvWz5u3U+Rfxrd0YpkZpREdLCEWWBE0CVdb0Q64+0NWjOQkDewLu6YhFHuoQ4RVw20aG2XpkfcU3jHlP9oY+ExUzjMBeaC+pYBBkxUNjHcpKTgpCzb2BCg5oq+iBybHZ1U9gvyGCt6BhHyPIm8o6IG3wKfLA5PHK3FZuphutYxir765w+UozAsyixW5XEW1V5MQbWZ0+lz2pdG4o28P+XdLEBURNU+kFrwd+1K0uegomO/2ftkx4bX+eZH6rFOTFEMB8GCSqGSIb3DQEJFDESHhAAbQBhAGkAbgB0AGMAYQBtMCEGCSqGSIb3DQEJFTEUBBJUaW1lIDE3OTYzMTYxNTA4NzAwggPxBgkqhkiG9w0BBwagggPiMIID3gIBADCCA9cGCSqGSIb3DQEHATBmBgkqhkiG9w0BBQ0wWTA4BgkqhkiG9w0BBQwwKwQUkCMkK7fISQClMeI7ijJ4MnFGmZYCAicQAgEgMAwGCCqGSIb3DQIJBQAwHQYJYIZIAWUDBAEqBBCQNhIp6aLjWW7ALhFgZ7NlgIIDYM4pzvb1nhEdt87nmTn8t/Yj3sK7F5dQvzt+oWabBOAYMayA+sRVt6SX7D7V7ULm7ylh8P76LrlTDETBAKJfBeHyM2EIXLJs2UML0Tm5xUzdVQrLJj8Lnu8XUqBOHzSS9WXw8JL9VbBmDzwsvXGRMGb9VZVJ+ALRHEvng0CRqrKW9fGiKp6R91Il2F0ubZJ8vI324aV98y/tLzFoiVU2VKi2pCt7NK8OB9QVlomZ3+IAATF3+swJgwZ+4V/xkTENI6bZpDavno8+mpYaUY7OYo8U+qSnHEviLvqbDHegSg9OWu6RdA3L1vU/GQ8OQJYbPk8fbbhZWh04gtPBrE6GSBayHxAFNsczUhdxFePrgXr5j98q34u4HSlp1J5fd89WvA3aeI93QZ0NlXa/0ne8V3dXjXt/ZWdw7m/rlb09epBpSqGw3xATJ/NQnrhMZMAQkeTbZSXmwh+AEpwfd3JLiN3sT7+76tULcWHSl2zDSFTF9ql7a56bRbdTP96AgvdoByLP47ygCTYdZrzXHf+fmm/Y/K0MKxFdlsrzXwvy8tcowIWIFRzOgwBEGmMthEHhPsNoe/QWSSFvfGVRqdTUN/4QVHvrudTOTSj/Zw1QEBHcTpzNGmR2y2wjvMp/WSTW1yZyt2ifdnqyc++/UBlkqARKNEZ/ATzhDXZCFjjwcuD8Dj8Zj/NrWxsFupyUOshjWOq1gJul5eOTCzLyeuHixs/W2qwlcTLhksgbqWCjifUeMohl492goEKYjtNNeO2vPyNabEdh4Wj9hiD0By9hcZI59b99p6gg37ZH4QMYrQMm3EjnDJ3bTiyvJSWSTgBA/wCLDNBh2q8xz46Zx3goSJfsQpBM0Jeapma8Y+9CsK87uHGdFGoJFGd2yS+HELFzHcSJe8fOPD68a/oGu+L5y+uVqWkR5GD8gwXuGa26LAnFVl8wUkBQWSwvSBUS/RiuaI6iJaxwPBkIpNDUk0wfDx9IfNmkOkc8ywYaUwVY0l9xtw8C+FzA5qLvILCZZjXXUMMrG0IfYtn5sLLYlS5pz/UKc3XVyuBhJLQXS5oYRG3Dkp6CvZU7pqqC1FNa/DyWacQwpAJ3fFS6Ve6pcLV5WHt/rxxhfiqhujXknLIBEM5jULMyqevPDknYP7guqwxZ+jBNMDEwDQYJYIZIAWUDBAIBBQAEIKTO+thbB6pcywGhu51b7bfFIL9zPcH66FeymWB/Fp3UBBTJSBX1yXSNwrspwOW7FTmMfbMmNgICJxA=' | base64 -d > app/fixed.keystore
+          mkdir -p app app/src/main app/src/main/assets app/src/main/java/com/ship/maintcam app/src/main/res/drawable
+          cat > build.gradle <<'EOF_BUILD_GRADLE'
+          plugins { id 'com.android.application' version '8.7.3' apply false }
+          EOF_BUILD_GRADLE
+          cat > gradle.properties <<'EOF_GRADLE_PROPERTIES'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=false
+          EOF_GRADLE_PROPERTIES
           cat > settings.gradle <<'EOF_SETTINGS_GRADLE'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement {
@@ -36,13 +61,6 @@ jobs:
           rootProject.name = "MaintenanceCamera"
           include ':app'
           EOF_SETTINGS_GRADLE
-          cat > build.gradle <<'EOF_BUILD_GRADLE'
-          plugins { id 'com.android.application' version '8.7.3' apply false }
-          EOF_BUILD_GRADLE
-          cat > gradle.properties <<'EOF_GRADLE_PROPERTIES'
-          org.gradle.jvmargs=-Xmx2g
-          android.useAndroidX=false
-          EOF_GRADLE_PROPERTIES
           cat > app/build.gradle <<'EOF_APP_BUILD_GRADLE'
           plugins { id 'com.android.application' }
           android {
@@ -52,20 +70,30 @@ jobs:
                   applicationId 'com.ship.maintcam'
                   minSdk 29
                   targetSdk 34
+                  // Version = GitHub build number: every Commit gives a bigger number, the app compares it with Releases
                   versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as Integer)
                   versionName '0.1.' + (System.getenv('GITHUB_RUN_NUMBER') ?: '0')
                   resValue 'string', 'gh_repo', (System.getenv('GITHUB_REPOSITORY') ?: '')
               }
+              // Signing key comes from GitHub Secrets (never stored in this file)
               signingConfigs {
-                  fixed {
-                      storeFile file('fixed.keystore')
-                      storePassword 'maintcam'
-                      keyAlias 'maintcam'
-                      keyPassword 'maintcam'
+                  release {
+                      storeFile file('release.keystore')
+                      storePassword System.getenv('KEYSTORE_PASSWORD')
+                      keyAlias System.getenv('KEY_ALIAS')
+                      keyPassword System.getenv('KEYSTORE_PASSWORD')
                   }
               }
               buildTypes {
-                  debug { signingConfig signingConfigs.fixed }
+                  // Release build: not debuggable, so app data cannot be read over USB
+                  release {
+                      signingConfig signingConfigs.release
+                      minifyEnabled false
+                  }
+              }
+              lint {
+                  checkReleaseBuilds false
+                  abortOnError false
               }
               compileOptions {
                   sourceCompatibility JavaVersion.VERSION_17
@@ -87,6 +115,7 @@ jobs:
                   android:label="Maintenance Camera"
                   android:icon="@drawable/ic_launcher"
                   android:roundIcon="@drawable/ic_launcher"
+                  android:usesCleartextTraffic="false"
                   android:theme="@android:style/Theme.Material.Light.NoActionBar">
                   <activity
                       android:name=".MainActivity"
@@ -99,657 +128,10 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
+                  <receiver android:name=".InstallReceiver" android:exported="false" />
               </application>
           </manifest>
           EOF_APP_SRC_MAIN_ANDROIDMANIFEST_XML
-          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF_APP_SRC_MAIN_RES_DRAWABLE_IC_LAUNCHER_XML'
-          <?xml version="1.0" encoding="utf-8"?>
-          <vector xmlns:android="http://schemas.android.com/apk/res/android"
-              android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
-              <path android:fillColor="#14202E" android:pathData="M10,2h28a8,8 0 0 1 8,8v28a8,8 0 0 1 -8,8h-28a8,8 0 0 1 -8,-8v-28a8,8 0 0 1 8,-8z" />
-              <path android:fillColor="#B23A2B" android:pathData="M8,34h9v6h-9z" />
-              <path android:fillColor="#7A9A3A" android:pathData="M19.5,34h9v6h-9z" />
-              <path android:fillColor="#3D8BD9" android:pathData="M31,34h9v6h-9z" />
-              <path android:fillColor="#FFFFFF" android:pathData="M17,11l2.5,-3h9l2.5,3h5a3,3 0 0 1 3,3v13a3,3 0 0 1 -3,3h-24a3,3 0 0 1 -3,-3v-13a3,3 0 0 1 3,-3z" />
-              <path android:fillColor="#14202E" android:pathData="M24,13.5a6.5,6.5 0 1 1 0,13a6.5,6.5 0 1 1 0,-13z" />
-              <path android:fillColor="#FFFFFF" android:pathData="M24,16a4,4 0 1 1 0,8a4,4 0 1 1 0,-8z" />
-          </vector>
-          EOF_APP_SRC_MAIN_RES_DRAWABLE_IC_LAUNCHER_XML
-          cat > app/src/main/java/com/ship/maintcam/MainActivity.java <<'EOF_APP_SRC_MAIN_JAVA_COM_SHIP_MAINTCAM_MAINACTIVITY_JAVA'
-          package com.ship.maintcam;
-
-          import android.Manifest;
-          import android.app.Activity;
-          import android.app.PendingIntent;
-          import android.app.RecoverableSecurityException;
-          import android.content.ActivityNotFoundException;
-          import android.content.ClipData;
-          import android.content.ContentUris;
-          import android.content.ContentValues;
-          import android.content.Intent;
-          import android.content.IntentSender;
-          import android.content.SharedPreferences;
-          import android.content.pm.PackageInstaller;
-          import android.content.pm.PackageManager;
-          import android.database.Cursor;
-          import android.graphics.Bitmap;
-          import android.graphics.ImageDecoder;
-          import android.net.Uri;
-          import android.os.Build;
-          import android.os.Bundle;
-          import android.os.Handler;
-          import android.os.Looper;
-          import android.os.ParcelFileDescriptor;
-          import android.provider.MediaStore;
-          import android.provider.Settings;
-          import android.util.Base64;
-          import android.util.Size;
-          import android.webkit.JavascriptInterface;
-          import android.webkit.WebChromeClient;
-          import android.webkit.WebSettings;
-          import android.webkit.WebView;
-          import android.webkit.WebViewClient;
-
-          import org.json.JSONArray;
-          import org.json.JSONObject;
-
-          import java.io.BufferedOutputStream;
-          import java.io.ByteArrayOutputStream;
-          import java.io.IOException;
-          import java.nio.charset.StandardCharsets;
-          import java.util.zip.ZipEntry;
-          import java.util.zip.ZipOutputStream;
-          import java.io.InputStream;
-          import java.io.OutputStream;
-          import java.net.HttpURLConnection;
-          import java.net.URL;
-          import java.util.Collections;
-          import java.util.concurrent.ExecutorService;
-          import java.util.concurrent.Executors;
-
-          public class MainActivity extends Activity {
-              static final int REQ_CAMERA = 1, REQ_DELETE = 2, REQ_PERM = 3;
-              static final String ROOT = "Pictures/Maintenance/";
-              static final Uri EXT = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
-
-              WebView web;
-              SharedPreferences prefs;
-              final Handler ui = new Handler(Looper.getMainLooper());
-              final ExecutorService pool = Executors.newFixedThreadPool(3);
-              Uri pendingDelete;
-              String pendingInstall;
-              volatile Uri lastReport;
-              static final String DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-              static final int MAXPX = 1100;
-              static final String ACTION_INSTALL = "com.ship.maintcam.INSTALL_STATUS";
-
-              @Override
-              protected void onCreate(Bundle saved) {
-                  super.onCreate(saved);
-                  getWindow().setStatusBarColor(0xFF14202E);
-                  prefs = getSharedPreferences("mc", MODE_PRIVATE);
-                  if (saved == null) cleanupPending();
-
-                  web = new WebView(this);
-                  WebSettings s = web.getSettings();
-                  s.setJavaScriptEnabled(true);
-                  s.setDomStorageEnabled(true);
-                  s.setAllowFileAccess(true);
-                  web.setWebViewClient(new WebViewClient());
-                  web.setWebChromeClient(new WebChromeClient());
-                  web.addJavascriptInterface(new Bridge(), "Android");
-                  web.loadUrl("file:///android_asset/index.html");
-                  setContentView(web);
-
-                  String perm = Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_IMAGES" : Manifest.permission.READ_EXTERNAL_STORAGE;
-                  if (checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
-                      requestPermissions(new String[]{perm}, REQ_PERM);
-                  }
-                  handleInstallIntent(getIntent());
-              }
-
-              @Override
-              protected void onResume() {
-                  super.onResume();
-                  js("window.onResumeApp&&onResumeApp()");
-                  if (pendingInstall != null && getPackageManager().canRequestPackageInstalls()) {
-                      final String n = pendingInstall;
-                      pendingInstall = null;
-                      pool.execute(() -> downloadAndInstall(n));
-                  }
-              }
-
-              @Override
-              protected void onNewIntent(Intent intent) {
-                  super.onNewIntent(intent);
-                  handleInstallIntent(intent);
-              }
-
-              /* ---------- self-update from GitHub Releases ---------- */
-              String repo() { return getString(R.string.gh_repo).trim(); }
-
-              long myVersion() {
-                  try { return getPackageManager().getPackageInfo(getPackageName(), 0).getLongVersionCode(); }
-                  catch (Exception e) { return 0; }
-              }
-
-              static String jsq(String m) {
-                  return m == null ? "" : m.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ").replace("\r", " ");
-              }
-
-              static String readAll(InputStream in) throws Exception {
-                  ByteArrayOutputStream bo = new ByteArrayOutputStream();
-                  byte[] buf = new byte[8192];
-                  int r;
-                  while ((r = in.read(buf)) > 0) bo.write(buf, 0, r);
-                  return bo.toString("UTF-8");
-              }
-
-              void downloadAndInstall(String n) {
-                  PackageInstaller.Session s = null;
-                  try {
-                      String num = n.replaceAll("[^0-9]", "");
-                      URL url = new URL("https://github.com/" + repo() + "/releases/download/build-" + num + "/MaintenanceCamera.apk");
-                      HttpURLConnection c = (HttpURLConnection) url.openConnection();
-                      c.setInstanceFollowRedirects(true);
-                      c.setConnectTimeout(15000);
-                      c.setReadTimeout(30000);
-                      int code = c.getResponseCode();
-                      if (code != 200) throw new Exception("Download failed (HTTP " + code + ")");
-                      long total = c.getContentLengthLong();
-                      PackageInstaller pi = getPackageManager().getPackageInstaller();
-                      PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-                      params.setAppPackageName(getPackageName());
-                      int sid = pi.createSession(params);
-                      s = pi.openSession(sid);
-                      try (InputStream in = c.getInputStream(); OutputStream out = s.openWrite("app.apk", 0, total > 0 ? total : -1)) {
-                          byte[] buf = new byte[65536];
-                          long done = 0;
-                          int r, last = -1;
-                          while ((r = in.read(buf)) > 0) {
-                              out.write(buf, 0, r);
-                              done += r;
-                              if (total > 0) {
-                                  int pct = (int) (done * 100 / total);
-                                  if (pct != last) { last = pct; js("window.onUpdateProgress&&onUpdateProgress(" + pct + ")"); }
-                              }
-                          }
-                          s.fsync(out);
-                      }
-                      Intent i = new Intent(this, MainActivity.class).setAction(ACTION_INSTALL).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
-                      int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
-                      PendingIntent pend = PendingIntent.getActivity(this, 0, i, flags);
-                      s.commit(pend.getIntentSender());
-                      s.close();
-                      s = null;
-                      js("window.onUpdateProgress&&onUpdateProgress(100)");
-                  } catch (Exception e) {
-                      if (s != null) { try { s.abandon(); } catch (Exception ignored) { } }
-                      js("window.onUpdateFailed&&onUpdateFailed('" + jsq(e.getMessage()) + "')");
-                  }
-              }
-
-              void handleInstallIntent(Intent intent) {
-                  if (intent == null || !ACTION_INSTALL.equals(intent.getAction())) return;
-                  int st = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -999);
-                  if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-                      Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
-                      if (confirm != null) {
-                          try { startActivity(confirm); } catch (Exception e) { js("window.onUpdateFailed&&onUpdateFailed('Cannot open installer')"); }
-                      }
-                  } else if (st != PackageInstaller.STATUS_SUCCESS) {
-                      js("window.onUpdateFailed&&onUpdateFailed('" + jsq(intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)) + "')");
-                  }
-              }
-
-              @Override
-              public void onRequestPermissionsResult(int req, String[] p, int[] r) {
-                  js("window.onResumeApp&&onResumeApp()");
-              }
-
-              @Override
-              public void onBackPressed() {
-                  web.evaluateJavascript("window.handleBack?handleBack():false", v -> {
-                      if (!"true".equals(v)) finish();
-                  });
-              }
-
-              void js(final String code) {
-                  ui.post(() -> { if (web != null) web.evaluateJavascript(code, null); });
-              }
-
-              long fileSize(Uri u) {
-                  try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(u, "r")) {
-                      return pfd == null ? 0 : pfd.getStatSize();
-                  } catch (Exception e) {
-                      return 0;
-                  }
-              }
-
-              void deleteQuiet(Uri u) {
-                  try { getContentResolver().delete(u, null, null); } catch (Exception ignored) { }
-              }
-
-              /** App was closed while the camera was open: remove the empty file if nothing was saved. */
-              void cleanupPending() {
-                  String p = prefs.getString("pending", null);
-                  if (p == null) return;
-                  Uri u = Uri.parse(p);
-                  if (fileSize(u) <= 0) deleteQuiet(u);
-                  prefs.edit().remove("pending").apply();
-              }
-
-              void startCapture(String area, String name) {
-                  Uri u = null;
-                  try {
-                      ContentValues v = new ContentValues();
-                      v.put(MediaStore.Images.Media.DISPLAY_NAME, name);
-                      v.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
-                      v.put(MediaStore.Images.Media.RELATIVE_PATH, ROOT + area + "/");
-                      v.put(MediaStore.Images.Media.DATE_TAKEN, System.currentTimeMillis());
-                      u = getContentResolver().insert(EXT, v);
-                      if (u == null) throw new IllegalStateException("insert failed");
-                      Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
-                      i.putExtra(MediaStore.EXTRA_OUTPUT, u);
-                      i.setClipData(ClipData.newRawUri("photo", u));
-                      i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                      prefs.edit().putString("pending", u.toString()).commit();
-                      startActivityForResult(i, REQ_CAMERA);
-                  } catch (ActivityNotFoundException e) {
-                      if (u != null) deleteQuiet(u);
-                      prefs.edit().remove("pending").apply();
-                      js("window.onPhotoResult&&onPhotoResult(false,'No camera app found')");
-                  } catch (Exception e) {
-                      if (u != null) deleteQuiet(u);
-                      prefs.edit().remove("pending").apply();
-                      js("window.onPhotoResult&&onPhotoResult(false,'Could not start camera')");
-                  }
-              }
-
-              @Override
-              protected void onActivityResult(int req, int res, Intent data) {
-                  super.onActivityResult(req, res, data);
-                  if (req == REQ_CAMERA) {
-                      String p = prefs.getString("pending", null);
-                      prefs.edit().remove("pending").apply();
-                      boolean ok = false;
-                      if (p != null) {
-                          Uri u = Uri.parse(p);
-                          ok = res == RESULT_OK && fileSize(u) > 0;
-                          if (!ok) deleteQuiet(u);
-                      }
-                      js("window.onPhotoResult&&onPhotoResult(" + ok + ")");
-                  } else if (req == REQ_DELETE) {
-                      boolean ok = res == RESULT_OK;
-                      if (ok && pendingDelete != null) {
-                          try { ok = getContentResolver().delete(pendingDelete, null, null) > 0; } catch (Exception e) { ok = false; }
-                      }
-                      pendingDelete = null;
-                      js("window.onDeleted&&onDeleted(" + ok + ")");
-                  }
-              }
-
-              /* ---------- report .docx ---------- */
-              static String x(String s) {
-                  if (s == null) return "";
-                  StringBuilder b = new StringBuilder();
-                  for (char ch : s.toCharArray()) {
-                      switch (ch) {
-                          case '&': b.append("&amp;"); break;
-                          case '<': b.append("&lt;"); break;
-                          case '>': b.append("&gt;"); break;
-                          case '"': b.append("&quot;"); break;
-                          default: if (ch >= 0x20 || ch == '\t') b.append(ch);
-                      }
-                  }
-                  return b.toString();
-              }
-
-              static void put(ZipOutputStream z, String name, byte[] data) throws IOException {
-                  z.putNextEntry(new ZipEntry(name));
-                  z.write(data);
-                  z.closeEntry();
-              }
-
-              static byte[] u8(String s) { return s.getBytes(StandardCharsets.UTF_8); }
-
-              byte[] photoJpeg(String id, int[] wh) throws Exception {
-                  Uri u = ContentUris.withAppendedId(EXT, Long.parseLong(id));
-                  ImageDecoder.Source src = ImageDecoder.createSource(getContentResolver(), u);
-                  Bitmap b = ImageDecoder.decodeBitmap(src, (dec, info, so) -> {
-                      int m = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
-                      dec.setTargetSampleSize(Math.max(1, m / MAXPX));
-                      dec.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
-                  });
-                  int w = b.getWidth(), h = b.getHeight();
-                  float sc = Math.min(1f, (float) MAXPX / Math.max(w, h));
-                  if (sc < 1f) {
-                      Bitmap b2 = Bitmap.createScaledBitmap(b, Math.max(1, Math.round(w * sc)), Math.max(1, Math.round(h * sc)), true);
-                      b.recycle();
-                      b = b2;
-                  }
-                  ByteArrayOutputStream bo = new ByteArrayOutputStream();
-                  b.compress(Bitmap.CompressFormat.JPEG, 72, bo);
-                  wh[0] = b.getWidth();
-                  wh[1] = b.getHeight();
-                  b.recycle();
-                  return bo.toByteArray();
-              }
-
-              static final int TBL = 10772, COL = 3590;
-
-              static String cellOpen(int w) {
-                  return "<w:tc><w:tcPr><w:tcW w:w=\"" + w + "\" w:type=\"dxa\"/><w:vAlign w:val=\"center\"/></w:tcPr>";
-              }
-
-              static String wideRow(String text, String fill, String color, int sz) {
-                  return "<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w=\"" + TBL + "\" w:type=\"dxa\"/><w:gridSpan w:val=\"3\"/>"
-                      + "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"" + fill + "\"/></w:tcPr>"
-                      + "<w:p><w:pPr><w:keepNext/><w:spacing w:before=\"40\" w:after=\"40\"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val=\"" + color + "\"/><w:sz w:val=\"" + sz + "\"/></w:rPr>"
-                      + "<w:t xml:space=\"preserve\">" + x(text) + "</w:t></w:r></w:p></w:tc></w:tr>";
-              }
-
-              void makeReport(String json) {
-                  Uri out = null;
-                  try {
-                      JSONObject spec = new JSONObject(json);
-                      String fileName = spec.getString("fileName");
-                      JSONArray jobs = spec.getJSONArray("jobs");
-                      int total = 0, done = 0;
-                      for (int j = 0; j < jobs.length(); j++) {
-                          JSONArray rows = jobs.getJSONObject(j).getJSONArray("rows");
-                          for (int r = 0; r < rows.length(); r++)
-                              for (int c = 0; c < 3; c++) if (!rows.getJSONArray(r).optString(c, "").isEmpty()) total++;
-                      }
-
-                      ContentValues v = new ContentValues();
-                      v.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
-                      v.put(MediaStore.MediaColumns.MIME_TYPE, DOCX);
-                      v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Maintenance/");
-                      out = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
-                      if (out == null) throw new Exception("Cannot create file");
-
-                      StringBuilder body = new StringBuilder();
-                      StringBuilder rels = new StringBuilder();
-                      int img = 0;
-                      try (OutputStream os = getContentResolver().openOutputStream(out);
-                           ZipOutputStream zip = new ZipOutputStream(new BufferedOutputStream(os))) {
-
-                          String title = spec.optString("title", "");
-                          if (!title.isEmpty()) {
-                              body.append("<w:p><w:pPr><w:spacing w:after=\"0\"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"28\"/></w:rPr><w:t xml:space=\"preserve\">")
-                                  .append(x(title)).append("</w:t></w:r></w:p>");
-                              String sub = spec.optString("subtitle", "");
-                              body.append("<w:p><w:pPr><w:spacing w:after=\"120\"/></w:pPr><w:r><w:rPr><w:color w:val=\"555555\"/><w:sz w:val=\"18\"/></w:rPr><w:t xml:space=\"preserve\">")
-                                  .append(x(sub)).append("</w:t></w:r></w:p>");
-                          }
-                          body.append("<w:tbl><w:tblPr><w:tblW w:w=\"").append(TBL).append("\" w:type=\"dxa\"/><w:jc w:val=\"center\"/><w:tblBorders>");
-                          for (String side : new String[]{"top", "left", "bottom", "right", "insideH", "insideV"})
-                              body.append("<w:").append(side).append(" w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"000000\"/>");
-                          body.append("</w:tblBorders><w:tblLayout w:type=\"fixed\"/><w:tblCellMar><w:top w:w=\"28\" w:type=\"dxa\"/><w:left w:w=\"57\" w:type=\"dxa\"/>")
-                              .append("<w:bottom w:w=\"28\" w:type=\"dxa\"/><w:right w:w=\"57\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr>")
-                              .append("<w:tblGrid><w:gridCol w:w=\"").append(COL).append("\"/><w:gridCol w:w=\"").append(COL + 1).append("\"/><w:gridCol w:w=\"").append(COL + 1).append("\"/></w:tblGrid>");
-
-                          JSONArray hd = spec.optJSONArray("headers");
-                          body.append("<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>");
-                          for (int c = 0; c < 3; c++) {
-                              String t = hd != null ? hd.optString(c, "") : "";
-                              body.append(cellOpen(c == 0 ? COL : COL + 1))
-                                  .append("<w:p><w:pPr><w:jc w:val=\"center\"/><w:spacing w:before=\"100\" w:after=\"100\"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"22\"/></w:rPr><w:t>")
-                                  .append(x(t)).append("</w:t></w:r></w:p></w:tc>");
-                          }
-                          body.append("</w:tr>");
-
-                          for (int j = 0; j < jobs.length(); j++) {
-                              JSONObject job = jobs.getJSONObject(j);
-                              String area = job.optString("area", "");
-                              if (!area.isEmpty()) body.append(wideRow(area.toUpperCase(), "1F3864", "FFFFFF", 22));
-                              body.append(wideRow(job.optString("caption", ""), "D9D9D9", "000000", 20));
-                              JSONArray rows = job.getJSONArray("rows");
-                              for (int r = 0; r < rows.length(); r++) {
-                                  JSONArray row = rows.getJSONArray(r);
-                                  body.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>");
-                                  for (int c = 0; c < 3; c++) {
-                                      String id = row.optString(c, "");
-                                      body.append(cellOpen(c == 0 ? COL : COL + 1)).append("<w:p><w:pPr><w:jc w:val=\"center\"/><w:spacing w:before=\"0\" w:after=\"0\"/></w:pPr>");
-                                      if (!id.isEmpty()) {
-                                          try {
-                                              int[] wh = new int[2];
-                                              byte[] jpg = photoJpeg(id, wh);
-                                              img++;
-                                              put(zip, "word/media/image" + img + ".jpeg", jpg);
-                                              rels.append("<Relationship Id=\"rIdImg").append(img).append("\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/image")
-                                                  .append(img).append(".jpeg\"/>");
-                                              long cx = 2160000L, cy = cx * wh[1] / Math.max(1, wh[0]);
-                                              if (cy > 3060000L) { cy = 3060000L; cx = cy * wh[0] / Math.max(1, wh[1]); }
-                                              body.append("<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"").append(cx).append("\" cy=\"").append(cy).append("\"/>")
-                                                  .append("<wp:docPr id=\"").append(img).append("\" name=\"Picture ").append(img).append("\"/>")
-                                                  .append("<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic>")
-                                                  .append("<pic:nvPicPr><pic:cNvPr id=\"").append(img).append("\" name=\"image").append(img).append(".jpeg\"/><pic:cNvPicPr/></pic:nvPicPr>")
-                                                  .append("<pic:blipFill><a:blip r:embed=\"rIdImg").append(img).append("\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>")
-                                                  .append("<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"").append(cx).append("\" cy=\"").append(cy).append("\"/></a:xfrm>")
-                                                  .append("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>");
-                                          } catch (Exception pe) {
-                                              body.append("<w:r><w:rPr><w:color w:val=\"B23A2B\"/><w:sz w:val=\"16\"/></w:rPr><w:t>photo missing</w:t></w:r>");
-                                          }
-                                          done++;
-                                          js("window.onReportProgress&&onReportProgress(" + done + "," + total + ")");
-                                      }
-                                      body.append("</w:p></w:tc>");
-                                  }
-                                  body.append("</w:tr>");
-                              }
-                          }
-                          body.append("</w:tbl><w:p/>");
-
-                          String doc = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
-                              + "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\""
-                              + " xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\""
-                              + " xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\""
-                              + " xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\""
-                              + " xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><w:body>"
-                              + body
-                              + "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"567\" w:right=\"567\" w:bottom=\"567\" w:left=\"567\" w:header=\"284\" w:footer=\"284\" w:gutter=\"0\"/></w:sectPr>"
-                              + "</w:body></w:document>";
-                          put(zip, "word/document.xml", u8(doc));
-                          put(zip, "word/_rels/document.xml.rels", u8("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
-                              + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
-                              + "<Relationship Id=\"rIdStyles\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
-                              + rels + "</Relationships>"));
-                          put(zip, "word/styles.xml", u8("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
-                              + "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:docDefaults>"
-                              + "<w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:eastAsia=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/><w:lang w:val=\"en-GB\"/></w:rPr></w:rPrDefault>"
-                              + "<w:pPrDefault><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>"
-                              + "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style></w:styles>"));
-                          put(zip, "_rels/.rels", u8("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
-                              + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
-                              + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>"));
-                          put(zip, "[Content_Types].xml", u8("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
-                              + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
-                              + "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
-                              + "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
-                              + "<Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/>"
-                              + "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>"
-                              + "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>"
-                              + "</Types>"));
-                      }
-                      String shown = fileName;
-                      try (Cursor c = getContentResolver().query(out, new String[]{MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null)) {
-                          if (c != null && c.moveToFirst() && c.getString(0) != null) shown = c.getString(0);
-                      } catch (Exception ignored) { }
-                      lastReport = out;
-                      js("window.onReportDone&&onReportDone(true,'" + jsq(shown) + "')");
-                  } catch (Throwable e) {
-                      if (out != null) deleteQuiet(out);
-                      js("window.onReportDone&&onReportDone(false,'" + jsq(e.getMessage()) + "')");
-                  }
-              }
-
-              class Bridge {
-                  @JavascriptInterface
-                  public void buildReport(final String json) { pool.execute(() -> makeReport(json)); }
-
-                  @JavascriptInterface
-                  public void shareReport() {
-                      ui.post(() -> {
-                          if (lastReport == null) return;
-                          try {
-                              Intent i = new Intent(Intent.ACTION_SEND);
-                              i.setType(DOCX);
-                              i.putExtra(Intent.EXTRA_STREAM, lastReport);
-                              i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                              startActivity(Intent.createChooser(i, "Send report"));
-                          } catch (Exception e) { js("toast('No app to send the file')"); }
-                      });
-                  }
-
-                  @JavascriptInterface
-                  public void openReport() {
-                      ui.post(() -> {
-                          if (lastReport == null) return;
-                          try {
-                              Intent i = new Intent(Intent.ACTION_VIEW);
-                              i.setDataAndType(lastReport, DOCX);
-                              i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                              startActivity(i);
-                          } catch (Exception e) { js("toast('No app to open .docx – use Send or copy it to the PC')"); }
-                      });
-                  }
-
-                  @JavascriptInterface
-                  public String appVersion() { return String.valueOf(myVersion()); }
-
-                  @JavascriptInterface
-                  public void checkUpdate(final boolean manual) {
-                      pool.execute(() -> {
-                          long latest = 0;
-                          try {
-                              if (repo().isEmpty()) throw new Exception("no repo");
-                              HttpURLConnection c = (HttpURLConnection) new URL("https://api.github.com/repos/" + repo() + "/releases/latest").openConnection();
-                              c.setConnectTimeout(8000);
-                              c.setReadTimeout(8000);
-                              c.setRequestProperty("Accept", "application/vnd.github+json");
-                              if (c.getResponseCode() == 200) {
-                                  String tag = new JSONObject(readAll(c.getInputStream())).getString("tag_name");
-                                  String digits = tag.replaceAll("[^0-9]", "");
-                                  if (!digits.isEmpty()) latest = Long.parseLong(digits);
-                              }
-                          } catch (Exception ignored) { }
-                          js("window.onUpdateInfo&&onUpdateInfo(" + latest + "," + myVersion() + "," + manual + ")");
-                      });
-                  }
-
-                  @JavascriptInterface
-                  public void installUpdate(final String n) {
-                      ui.post(() -> {
-                          if (!getPackageManager().canRequestPackageInstalls()) {
-                              pendingInstall = n;
-                              js("toast('Allow \"Install unknown apps\" for Maintenance Camera, then press Back')");
-                              try {
-                                  startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName())));
-                              } catch (Exception e) {
-                                  pendingInstall = null;
-                                  js("window.onUpdateFailed&&onUpdateFailed('Cannot open settings')");
-                              }
-                              return;
-                          }
-                          pool.execute(() -> downloadAndInstall(n));
-                      });
-                  }
-
-                  @JavascriptInterface
-                  public String listPhotos() {
-                      JSONArray arr = new JSONArray();
-                      String[] proj = {
-                          MediaStore.Images.Media._ID,
-                          MediaStore.Images.Media.DISPLAY_NAME,
-                          MediaStore.Images.Media.RELATIVE_PATH,
-                          MediaStore.Images.Media.DATE_TAKEN,
-                          MediaStore.Images.Media.DATE_ADDED
-                      };
-                      try (Cursor c = getContentResolver().query(EXT, proj,
-                              MediaStore.Images.Media.RELATIVE_PATH + " LIKE ?", new String[]{ROOT + "%"}, null)) {
-                          while (c != null && c.moveToNext()) {
-                              String rel = c.getString(2);
-                              if (rel == null || rel.length() <= ROOT.length()) continue;
-                              String area = rel.substring(ROOT.length());
-                              if (area.endsWith("/")) area = area.substring(0, area.length() - 1);
-                              if (area.isEmpty() || area.contains("/")) continue;
-                              long date = c.getLong(3);
-                              if (date == 0) date = c.getLong(4) * 1000L;
-                              JSONObject o = new JSONObject();
-                              o.put("id", String.valueOf(c.getLong(0)));
-                              o.put("name", c.getString(1));
-                              o.put("area", area);
-                              o.put("date", date);
-                              arr.put(o);
-                          }
-                      } catch (Exception ignored) { }
-                      return arr.toString();
-                  }
-
-                  @JavascriptInterface
-                  public void thumb(final String id) {
-                      pool.execute(() -> {
-                          String data = "";
-                          try {
-                              Uri u = ContentUris.withAppendedId(EXT, Long.parseLong(id));
-                              Bitmap b = getContentResolver().loadThumbnail(u, new Size(400, 400), null);
-                              ByteArrayOutputStream bo = new ByteArrayOutputStream();
-                              b.compress(Bitmap.CompressFormat.JPEG, 75, bo);
-                              data = "data:image/jpeg;base64," + Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP);
-                          } catch (Exception ignored) { }
-                          js("window.onThumb&&onThumb('" + id.replaceAll("[^0-9]", "") + "','" + data + "')");
-                      });
-                  }
-
-                  @JavascriptInterface
-                  public void takePhoto(final String area, final String fileName) {
-                      ui.post(() -> startCapture(area, fileName));
-                  }
-
-                  @JavascriptInterface
-                  public void openPhoto(final String id) {
-                      ui.post(() -> {
-                          try {
-                              Intent i = new Intent(Intent.ACTION_VIEW);
-                              i.setDataAndType(ContentUris.withAppendedId(EXT, Long.parseLong(id)), "image/*");
-                              i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                              startActivity(i);
-                          } catch (Exception e) {
-                              js("toast('No gallery app found')");
-                          }
-                      });
-                  }
-
-                  @JavascriptInterface
-                  public void deletePhoto(final String id) {
-                      ui.post(() -> {
-                          Uri u = ContentUris.withAppendedId(EXT, Long.parseLong(id));
-                          try {
-                              int n = getContentResolver().delete(u, null, null);
-                              js("window.onDeleted&&onDeleted(" + (n > 0) + ")");
-                          } catch (SecurityException e) {
-                              try {
-                                  IntentSender is;
-                                  if (Build.VERSION.SDK_INT >= 30) {
-                                      is = MediaStore.createDeleteRequest(getContentResolver(), Collections.singletonList(u)).getIntentSender();
-                                  } else if (e instanceof RecoverableSecurityException) {
-                                      is = ((RecoverableSecurityException) e).getUserAction().getActionIntent().getIntentSender();
-                                      pendingDelete = u;
-                                  } else {
-                                      throw e;
-                                  }
-                                  startIntentSenderForResult(is, REQ_DELETE, null, 0, 0, 0);
-                              } catch (Exception x) {
-                                  js("window.onDeleted&&onDeleted(false)");
-                              }
-                          }
-                      });
-                  }
-              }
-          }
-          EOF_APP_SRC_MAIN_JAVA_COM_SHIP_MAINTCAM_MAINACTIVITY_JAVA
           cat > app/src/main/assets/index.html <<'EOF_APP_SRC_MAIN_ASSETS_INDEX_HTML'
           <!DOCTYPE html>
           <html lang="en">
@@ -1346,20 +728,887 @@ jobs:
           </body>
           </html>
           EOF_APP_SRC_MAIN_ASSETS_INDEX_HTML
+          cat > app/src/main/java/com/ship/maintcam/InstallReceiver.java <<'EOF_APP_SRC_MAIN_JAVA_COM_SHIP_MAINTCAM_INSTALLRECEIVER_JAVA'
+          package com.ship.maintcam;
 
-      - name: Build APK
+          import android.content.BroadcastReceiver;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.PackageInstaller;
+
+          /**
+           * Answers from Android's installer. Not exported: other apps cannot send fake
+           * "install" intents here (the old version received them in the exported MainActivity).
+           */
+          public class InstallReceiver extends BroadcastReceiver {
+              @Override
+              public void onReceive(Context ctx, Intent intent) {
+                  int st = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -999);
+                  if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
+                      Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
+                      if (confirm == null) return;
+                      confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                      Updater.confirmFromInstaller(confirm);
+                  } else if (st == PackageInstaller.STATUS_FAILURE_ABORTED) {
+                      Updater.failFromInstaller("Cancelled");
+                  } else if (st != PackageInstaller.STATUS_SUCCESS) {
+                      String m = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+                      Updater.failFromInstaller(m == null ? "Install error " + st : m);
+                  }
+              }
+          }
+          EOF_APP_SRC_MAIN_JAVA_COM_SHIP_MAINTCAM_INSTALLRECEIVER_JAVA
+          cat > app/src/main/java/com/ship/maintcam/MainActivity.java <<'EOF_APP_SRC_MAIN_JAVA_COM_SHIP_MAINTCAM_MAINACTIVITY_JAVA'
+          package com.ship.maintcam;
+
+          import android.Manifest;
+          import android.app.Activity;
+          import android.app.RecoverableSecurityException;
+          import android.content.ActivityNotFoundException;
+          import android.content.ClipData;
+          import android.content.ContentUris;
+          import android.content.ContentValues;
+          import android.content.Intent;
+          import android.content.IntentSender;
+          import android.content.SharedPreferences;
+          import android.content.pm.PackageManager;
+          import android.database.Cursor;
+          import android.graphics.Bitmap;
+          import android.graphics.ImageDecoder;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.os.Bundle;
+          import android.os.Handler;
+          import android.os.Looper;
+          import android.os.ParcelFileDescriptor;
+          import android.provider.MediaStore;
+          import android.provider.Settings;
+          import android.util.Base64;
+          import android.util.Size;
+          import android.webkit.JavascriptInterface;
+          import android.webkit.WebChromeClient;
+          import android.webkit.WebResourceRequest;
+          import android.webkit.WebSettings;
+          import android.webkit.WebView;
+          import android.webkit.WebViewClient;
+
+          import org.json.JSONArray;
+          import org.json.JSONObject;
+
+          import java.io.BufferedOutputStream;
+          import java.io.ByteArrayOutputStream;
+          import java.io.IOException;
+          import java.nio.charset.StandardCharsets;
+          import java.util.zip.ZipEntry;
+          import java.util.zip.ZipOutputStream;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.util.Collections;
+          import java.util.concurrent.ExecutorService;
+          import java.util.concurrent.Executors;
+
+          public class MainActivity extends Activity {
+              static final int REQ_CAMERA = 1, REQ_DELETE = 2, REQ_PERM = 3;
+              static final String ROOT = "Pictures/Maintenance/";
+              static final Uri EXT = MediaStore.Images.Media.EXTERNAL_CONTENT_URI;
+
+              WebView web;
+              SharedPreferences prefs;
+              final Handler ui = new Handler(Looper.getMainLooper());
+              final ExecutorService pool = Executors.newFixedThreadPool(3);
+              Uri pendingDelete;
+              Updater updater;
+              volatile Uri lastReport;
+              static final String DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+              static final int MAXPX = 1100;
+
+              @Override
+              protected void onCreate(Bundle saved) {
+                  super.onCreate(saved);
+                  getWindow().setStatusBarColor(0xFF14202E);
+                  prefs = getSharedPreferences("mc", MODE_PRIVATE);
+                  if (saved == null) cleanupPending();
+
+                  web = new WebView(this);
+                  WebSettings s = web.getSettings();
+                  s.setJavaScriptEnabled(true);
+                  s.setDomStorageEnabled(true);
+                  // Protection: the page is local only. No file/content access, no navigation to other pages.
+                  s.setAllowFileAccess(false);
+                  s.setAllowContentAccess(false);
+                  web.setWebViewClient(new WebViewClient() {
+                      @Override
+                      public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                          return !r.getUrl().toString().startsWith("file:///android_asset/");
+                      }
+                  });
+                  web.setWebChromeClient(new WebChromeClient());
+                  updater = new Updater(this, "MaintenanceCamera.apk", this::js, pool);
+                  web.addJavascriptInterface(new Bridge(), "Android");
+                  web.loadUrl("file:///android_asset/index.html");
+                  setContentView(web);
+
+                  String perm = Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_IMAGES" : Manifest.permission.READ_EXTERNAL_STORAGE;
+                  if (checkSelfPermission(perm) != PackageManager.PERMISSION_GRANTED) {
+                      requestPermissions(new String[]{perm}, REQ_PERM);
+                  }
+              }
+
+              @Override
+              protected void onResume() {
+                  super.onResume();
+                  js("window.onResumeApp&&onResumeApp()");
+                  updater.onResume();
+              }
+
+              @Override
+              protected void onPause() {
+                  updater.onPause();
+                  super.onPause();
+              }
+
+              static String jsq(String m) {
+                  return m == null ? "" : m.replace("\\", "\\\\").replace("'", "\\'").replace("\n", " ").replace("\r", " ");
+              }
+
+              @Override
+              public void onRequestPermissionsResult(int req, String[] p, int[] r) {
+                  js("window.onResumeApp&&onResumeApp()");
+              }
+
+              @Override
+              public void onBackPressed() {
+                  web.evaluateJavascript("window.handleBack?handleBack():false", v -> {
+                      if (!"true".equals(v)) finish();
+                  });
+              }
+
+              void js(final String code) {
+                  ui.post(() -> { if (web != null) web.evaluateJavascript(code, null); });
+              }
+
+              long fileSize(Uri u) {
+                  try (ParcelFileDescriptor pfd = getContentResolver().openFileDescriptor(u, "r")) {
+                      return pfd == null ? 0 : pfd.getStatSize();
+                  } catch (Exception e) {
+                      return 0;
+                  }
+              }
+
+              void deleteQuiet(Uri u) {
+                  try { getContentResolver().delete(u, null, null); } catch (Exception ignored) { }
+              }
+
+              /** App was closed while the camera was open: remove the empty file if nothing was saved. */
+              void cleanupPending() {
+                  String p = prefs.getString("pending", null);
+                  if (p == null) return;
+                  Uri u = Uri.parse(p);
+                  if (fileSize(u) <= 0) deleteQuiet(u);
+                  prefs.edit().remove("pending").apply();
+              }
+
+              void startCapture(String area, String name) {
+                  Uri u = null;
+                  try {
+                      ContentValues v = new ContentValues();
+                      v.put(MediaStore.Images.Media.DISPLAY_NAME, name);
+                      v.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+                      v.put(MediaStore.Images.Media.RELATIVE_PATH, ROOT + area + "/");
+                      v.put(MediaStore.Images.Media.DATE_TAKEN, System.currentTimeMillis());
+                      u = getContentResolver().insert(EXT, v);
+                      if (u == null) throw new IllegalStateException("insert failed");
+                      Intent i = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                      i.putExtra(MediaStore.EXTRA_OUTPUT, u);
+                      i.setClipData(ClipData.newRawUri("photo", u));
+                      i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                      prefs.edit().putString("pending", u.toString()).commit();
+                      startActivityForResult(i, REQ_CAMERA);
+                  } catch (ActivityNotFoundException e) {
+                      if (u != null) deleteQuiet(u);
+                      prefs.edit().remove("pending").apply();
+                      js("window.onPhotoResult&&onPhotoResult(false,'No camera app found')");
+                  } catch (Exception e) {
+                      if (u != null) deleteQuiet(u);
+                      prefs.edit().remove("pending").apply();
+                      js("window.onPhotoResult&&onPhotoResult(false,'Could not start camera')");
+                  }
+              }
+
+              @Override
+              protected void onActivityResult(int req, int res, Intent data) {
+                  super.onActivityResult(req, res, data);
+                  if (req == REQ_CAMERA) {
+                      String p = prefs.getString("pending", null);
+                      prefs.edit().remove("pending").apply();
+                      boolean ok = false;
+                      if (p != null) {
+                          Uri u = Uri.parse(p);
+                          ok = res == RESULT_OK && fileSize(u) > 0;
+                          if (!ok) deleteQuiet(u);
+                      }
+                      js("window.onPhotoResult&&onPhotoResult(" + ok + ")");
+                  } else if (req == REQ_DELETE) {
+                      boolean ok = res == RESULT_OK;
+                      if (ok && pendingDelete != null) {
+                          try { ok = getContentResolver().delete(pendingDelete, null, null) > 0; } catch (Exception e) { ok = false; }
+                      }
+                      pendingDelete = null;
+                      js("window.onDeleted&&onDeleted(" + ok + ")");
+                  }
+              }
+
+              /* ---------- report .docx ---------- */
+              static String x(String s) {
+                  if (s == null) return "";
+                  StringBuilder b = new StringBuilder();
+                  for (char ch : s.toCharArray()) {
+                      switch (ch) {
+                          case '&': b.append("&amp;"); break;
+                          case '<': b.append("&lt;"); break;
+                          case '>': b.append("&gt;"); break;
+                          case '"': b.append("&quot;"); break;
+                          default: if (ch >= 0x20 || ch == '\t') b.append(ch);
+                      }
+                  }
+                  return b.toString();
+              }
+
+              static void put(ZipOutputStream z, String name, byte[] data) throws IOException {
+                  z.putNextEntry(new ZipEntry(name));
+                  z.write(data);
+                  z.closeEntry();
+              }
+
+              static byte[] u8(String s) { return s.getBytes(StandardCharsets.UTF_8); }
+
+              byte[] photoJpeg(String id, int[] wh) throws Exception {
+                  Uri u = ContentUris.withAppendedId(EXT, Long.parseLong(id));
+                  ImageDecoder.Source src = ImageDecoder.createSource(getContentResolver(), u);
+                  Bitmap b = ImageDecoder.decodeBitmap(src, (dec, info, so) -> {
+                      int m = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                      dec.setTargetSampleSize(Math.max(1, m / MAXPX));
+                      dec.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                  });
+                  int w = b.getWidth(), h = b.getHeight();
+                  float sc = Math.min(1f, (float) MAXPX / Math.max(w, h));
+                  if (sc < 1f) {
+                      Bitmap b2 = Bitmap.createScaledBitmap(b, Math.max(1, Math.round(w * sc)), Math.max(1, Math.round(h * sc)), true);
+                      b.recycle();
+                      b = b2;
+                  }
+                  ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                  b.compress(Bitmap.CompressFormat.JPEG, 72, bo);
+                  wh[0] = b.getWidth();
+                  wh[1] = b.getHeight();
+                  b.recycle();
+                  return bo.toByteArray();
+              }
+
+              static final int TBL = 10772, COL = 3590;
+
+              static String cellOpen(int w) {
+                  return "<w:tc><w:tcPr><w:tcW w:w=\"" + w + "\" w:type=\"dxa\"/><w:vAlign w:val=\"center\"/></w:tcPr>";
+              }
+
+              static String wideRow(String text, String fill, String color, int sz) {
+                  return "<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w=\"" + TBL + "\" w:type=\"dxa\"/><w:gridSpan w:val=\"3\"/>"
+                      + "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"" + fill + "\"/></w:tcPr>"
+                      + "<w:p><w:pPr><w:keepNext/><w:spacing w:before=\"40\" w:after=\"40\"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val=\"" + color + "\"/><w:sz w:val=\"" + sz + "\"/></w:rPr>"
+                      + "<w:t xml:space=\"preserve\">" + x(text) + "</w:t></w:r></w:p></w:tc></w:tr>";
+              }
+
+              void makeReport(String json) {
+                  Uri out = null;
+                  try {
+                      JSONObject spec = new JSONObject(json);
+                      String fileName = spec.getString("fileName");
+                      JSONArray jobs = spec.getJSONArray("jobs");
+                      int total = 0, done = 0;
+                      for (int j = 0; j < jobs.length(); j++) {
+                          JSONArray rows = jobs.getJSONObject(j).getJSONArray("rows");
+                          for (int r = 0; r < rows.length(); r++)
+                              for (int c = 0; c < 3; c++) if (!rows.getJSONArray(r).optString(c, "").isEmpty()) total++;
+                      }
+
+                      ContentValues v = new ContentValues();
+                      v.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+                      v.put(MediaStore.MediaColumns.MIME_TYPE, DOCX);
+                      v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Maintenance/");
+                      out = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                      if (out == null) throw new Exception("Cannot create file");
+
+                      StringBuilder body = new StringBuilder();
+                      StringBuilder rels = new StringBuilder();
+                      int img = 0;
+                      try (OutputStream os = getContentResolver().openOutputStream(out);
+                           ZipOutputStream zip = new ZipOutputStream(new BufferedOutputStream(os))) {
+
+                          String title = spec.optString("title", "");
+                          if (!title.isEmpty()) {
+                              body.append("<w:p><w:pPr><w:spacing w:after=\"0\"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"28\"/></w:rPr><w:t xml:space=\"preserve\">")
+                                  .append(x(title)).append("</w:t></w:r></w:p>");
+                              String sub = spec.optString("subtitle", "");
+                              body.append("<w:p><w:pPr><w:spacing w:after=\"120\"/></w:pPr><w:r><w:rPr><w:color w:val=\"555555\"/><w:sz w:val=\"18\"/></w:rPr><w:t xml:space=\"preserve\">")
+                                  .append(x(sub)).append("</w:t></w:r></w:p>");
+                          }
+                          body.append("<w:tbl><w:tblPr><w:tblW w:w=\"").append(TBL).append("\" w:type=\"dxa\"/><w:jc w:val=\"center\"/><w:tblBorders>");
+                          for (String side : new String[]{"top", "left", "bottom", "right", "insideH", "insideV"})
+                              body.append("<w:").append(side).append(" w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"000000\"/>");
+                          body.append("</w:tblBorders><w:tblLayout w:type=\"fixed\"/><w:tblCellMar><w:top w:w=\"28\" w:type=\"dxa\"/><w:left w:w=\"57\" w:type=\"dxa\"/>")
+                              .append("<w:bottom w:w=\"28\" w:type=\"dxa\"/><w:right w:w=\"57\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr>")
+                              .append("<w:tblGrid><w:gridCol w:w=\"").append(COL).append("\"/><w:gridCol w:w=\"").append(COL + 1).append("\"/><w:gridCol w:w=\"").append(COL + 1).append("\"/></w:tblGrid>");
+
+                          JSONArray hd = spec.optJSONArray("headers");
+                          body.append("<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>");
+                          for (int c = 0; c < 3; c++) {
+                              String t = hd != null ? hd.optString(c, "") : "";
+                              body.append(cellOpen(c == 0 ? COL : COL + 1))
+                                  .append("<w:p><w:pPr><w:jc w:val=\"center\"/><w:spacing w:before=\"100\" w:after=\"100\"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"22\"/></w:rPr><w:t>")
+                                  .append(x(t)).append("</w:t></w:r></w:p></w:tc>");
+                          }
+                          body.append("</w:tr>");
+
+                          for (int j = 0; j < jobs.length(); j++) {
+                              JSONObject job = jobs.getJSONObject(j);
+                              String area = job.optString("area", "");
+                              if (!area.isEmpty()) body.append(wideRow(area.toUpperCase(), "1F3864", "FFFFFF", 22));
+                              body.append(wideRow(job.optString("caption", ""), "D9D9D9", "000000", 20));
+                              JSONArray rows = job.getJSONArray("rows");
+                              for (int r = 0; r < rows.length(); r++) {
+                                  JSONArray row = rows.getJSONArray(r);
+                                  body.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>");
+                                  for (int c = 0; c < 3; c++) {
+                                      String id = row.optString(c, "");
+                                      body.append(cellOpen(c == 0 ? COL : COL + 1)).append("<w:p><w:pPr><w:jc w:val=\"center\"/><w:spacing w:before=\"0\" w:after=\"0\"/></w:pPr>");
+                                      if (!id.isEmpty()) {
+                                          try {
+                                              int[] wh = new int[2];
+                                              byte[] jpg = photoJpeg(id, wh);
+                                              img++;
+                                              put(zip, "word/media/image" + img + ".jpeg", jpg);
+                                              rels.append("<Relationship Id=\"rIdImg").append(img).append("\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/image")
+                                                  .append(img).append(".jpeg\"/>");
+                                              long cx = 2160000L, cy = cx * wh[1] / Math.max(1, wh[0]);
+                                              if (cy > 3060000L) { cy = 3060000L; cx = cy * wh[0] / Math.max(1, wh[1]); }
+                                              body.append("<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"").append(cx).append("\" cy=\"").append(cy).append("\"/>")
+                                                  .append("<wp:docPr id=\"").append(img).append("\" name=\"Picture ").append(img).append("\"/>")
+                                                  .append("<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic>")
+                                                  .append("<pic:nvPicPr><pic:cNvPr id=\"").append(img).append("\" name=\"image").append(img).append(".jpeg\"/><pic:cNvPicPr/></pic:nvPicPr>")
+                                                  .append("<pic:blipFill><a:blip r:embed=\"rIdImg").append(img).append("\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>")
+                                                  .append("<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"").append(cx).append("\" cy=\"").append(cy).append("\"/></a:xfrm>")
+                                                  .append("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>");
+                                          } catch (Exception pe) {
+                                              body.append("<w:r><w:rPr><w:color w:val=\"B23A2B\"/><w:sz w:val=\"16\"/></w:rPr><w:t>photo missing</w:t></w:r>");
+                                          }
+                                          done++;
+                                          js("window.onReportProgress&&onReportProgress(" + done + "," + total + ")");
+                                      }
+                                      body.append("</w:p></w:tc>");
+                                  }
+                                  body.append("</w:tr>");
+                              }
+                          }
+                          body.append("</w:tbl><w:p/>");
+
+                          String doc = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                              + "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\""
+                              + " xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\""
+                              + " xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\""
+                              + " xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\""
+                              + " xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><w:body>"
+                              + body
+                              + "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"567\" w:right=\"567\" w:bottom=\"567\" w:left=\"567\" w:header=\"284\" w:footer=\"284\" w:gutter=\"0\"/></w:sectPr>"
+                              + "</w:body></w:document>";
+                          put(zip, "word/document.xml", u8(doc));
+                          put(zip, "word/_rels/document.xml.rels", u8("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                              + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                              + "<Relationship Id=\"rIdStyles\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
+                              + rels + "</Relationships>"));
+                          put(zip, "word/styles.xml", u8("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                              + "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:docDefaults>"
+                              + "<w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:eastAsia=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/><w:lang w:val=\"en-GB\"/></w:rPr></w:rPrDefault>"
+                              + "<w:pPrDefault><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>"
+                              + "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style></w:styles>"));
+                          put(zip, "_rels/.rels", u8("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                              + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                              + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>"));
+                          put(zip, "[Content_Types].xml", u8("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                              + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+                              + "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+                              + "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+                              + "<Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/>"
+                              + "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>"
+                              + "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>"
+                              + "</Types>"));
+                      }
+                      String shown = fileName;
+                      try (Cursor c = getContentResolver().query(out, new String[]{MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null)) {
+                          if (c != null && c.moveToFirst() && c.getString(0) != null) shown = c.getString(0);
+                      } catch (Exception ignored) { }
+                      lastReport = out;
+                      js("window.onReportDone&&onReportDone(true,'" + jsq(shown) + "')");
+                  } catch (Throwable e) {
+                      if (out != null) deleteQuiet(out);
+                      js("window.onReportDone&&onReportDone(false,'" + jsq(e.getMessage()) + "')");
+                  }
+              }
+
+              class Bridge {
+                  @JavascriptInterface
+                  public void buildReport(final String json) { pool.execute(() -> makeReport(json)); }
+
+                  @JavascriptInterface
+                  public void shareReport() {
+                      ui.post(() -> {
+                          if (lastReport == null) return;
+                          try {
+                              Intent i = new Intent(Intent.ACTION_SEND);
+                              i.setType(DOCX);
+                              i.putExtra(Intent.EXTRA_STREAM, lastReport);
+                              i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                              startActivity(Intent.createChooser(i, "Send report"));
+                          } catch (Exception e) { js("toast('No app to send the file')"); }
+                      });
+                  }
+
+                  @JavascriptInterface
+                  public void openReport() {
+                      ui.post(() -> {
+                          if (lastReport == null) return;
+                          try {
+                              Intent i = new Intent(Intent.ACTION_VIEW);
+                              i.setDataAndType(lastReport, DOCX);
+                              i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                              startActivity(i);
+                          } catch (Exception e) { js("toast('No app to open .docx – use Send or copy it to the PC')"); }
+                      });
+                  }
+
+                  @JavascriptInterface
+                  public String appVersion() { return String.valueOf(updater.myVersion()); }
+
+                  @JavascriptInterface
+                  public void checkUpdate(final boolean manual) { updater.check(manual); }
+
+                  @JavascriptInterface
+                  public void installUpdate(final String n) { updater.install(n); }
+
+                  @JavascriptInterface
+                  public String listPhotos() {
+                      JSONArray arr = new JSONArray();
+                      String[] proj = {
+                          MediaStore.Images.Media._ID,
+                          MediaStore.Images.Media.DISPLAY_NAME,
+                          MediaStore.Images.Media.RELATIVE_PATH,
+                          MediaStore.Images.Media.DATE_TAKEN,
+                          MediaStore.Images.Media.DATE_ADDED
+                      };
+                      try (Cursor c = getContentResolver().query(EXT, proj,
+                              MediaStore.Images.Media.RELATIVE_PATH + " LIKE ?", new String[]{ROOT + "%"}, null)) {
+                          while (c != null && c.moveToNext()) {
+                              String rel = c.getString(2);
+                              if (rel == null || rel.length() <= ROOT.length()) continue;
+                              String area = rel.substring(ROOT.length());
+                              if (area.endsWith("/")) area = area.substring(0, area.length() - 1);
+                              if (area.isEmpty() || area.contains("/")) continue;
+                              long date = c.getLong(3);
+                              if (date == 0) date = c.getLong(4) * 1000L;
+                              JSONObject o = new JSONObject();
+                              o.put("id", String.valueOf(c.getLong(0)));
+                              o.put("name", c.getString(1));
+                              o.put("area", area);
+                              o.put("date", date);
+                              arr.put(o);
+                          }
+                      } catch (Exception ignored) { }
+                      return arr.toString();
+                  }
+
+                  @JavascriptInterface
+                  public void thumb(final String id) {
+                      pool.execute(() -> {
+                          String data = "";
+                          try {
+                              Uri u = ContentUris.withAppendedId(EXT, Long.parseLong(id));
+                              Bitmap b = getContentResolver().loadThumbnail(u, new Size(400, 400), null);
+                              ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                              b.compress(Bitmap.CompressFormat.JPEG, 75, bo);
+                              data = "data:image/jpeg;base64," + Base64.encodeToString(bo.toByteArray(), Base64.NO_WRAP);
+                          } catch (Exception ignored) { }
+                          js("window.onThumb&&onThumb('" + id.replaceAll("[^0-9]", "") + "','" + data + "')");
+                      });
+                  }
+
+                  @JavascriptInterface
+                  public void takePhoto(final String area, final String fileName) {
+                      ui.post(() -> startCapture(area, fileName));
+                  }
+
+                  @JavascriptInterface
+                  public void openPhoto(final String id) {
+                      ui.post(() -> {
+                          try {
+                              Intent i = new Intent(Intent.ACTION_VIEW);
+                              i.setDataAndType(ContentUris.withAppendedId(EXT, Long.parseLong(id)), "image/*");
+                              i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                              startActivity(i);
+                          } catch (Exception e) {
+                              js("toast('No gallery app found')");
+                          }
+                      });
+                  }
+
+                  @JavascriptInterface
+                  public void deletePhoto(final String id) {
+                      ui.post(() -> {
+                          Uri u = ContentUris.withAppendedId(EXT, Long.parseLong(id));
+                          try {
+                              int n = getContentResolver().delete(u, null, null);
+                              js("window.onDeleted&&onDeleted(" + (n > 0) + ")");
+                          } catch (SecurityException e) {
+                              try {
+                                  IntentSender is;
+                                  if (Build.VERSION.SDK_INT >= 30) {
+                                      is = MediaStore.createDeleteRequest(getContentResolver(), Collections.singletonList(u)).getIntentSender();
+                                  } else if (e instanceof RecoverableSecurityException) {
+                                      is = ((RecoverableSecurityException) e).getUserAction().getActionIntent().getIntentSender();
+                                      pendingDelete = u;
+                                  } else {
+                                      throw e;
+                                  }
+                                  startIntentSenderForResult(is, REQ_DELETE, null, 0, 0, 0);
+                              } catch (Exception x) {
+                                  js("window.onDeleted&&onDeleted(false)");
+                              }
+                          }
+                      });
+                  }
+              }
+          }
+          EOF_APP_SRC_MAIN_JAVA_COM_SHIP_MAINTCAM_MAINACTIVITY_JAVA
+          cat > app/src/main/java/com/ship/maintcam/Updater.java <<'EOF_APP_SRC_MAIN_JAVA_COM_SHIP_MAINTCAM_UPDATER_JAVA'
+          package com.ship.maintcam;
+
+          import android.app.Activity;
+          import android.app.PendingIntent;
+          import android.content.Intent;
+          import android.content.pm.PackageInfo;
+          import android.content.pm.PackageInstaller;
+          import android.content.pm.PackageManager;
+          import android.content.pm.Signature;
+          import android.content.pm.SigningInfo;
+          import android.net.Uri;
+          import android.os.Build;
+          import android.provider.Settings;
+
+          import org.json.JSONObject;
+
+          import java.io.ByteArrayOutputStream;
+          import java.io.File;
+          import java.io.FileInputStream;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.io.OutputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import java.security.MessageDigest;
+          import java.util.Arrays;
+          import java.util.Locale;
+          import java.util.concurrent.Executor;
+          import java.util.regex.Matcher;
+          import java.util.regex.Pattern;
+
+          /**
+           * Self-update from GitHub Releases, with safety checks.
+           * Before Android's installer is opened, the downloaded APK must:
+           *  1) come over HTTPS from github.com / githubusercontent.com only;
+           *  2) match the SHA-256 checksum published next to it in the Release;
+           *  3) be this same app (same package name), newer than the installed one,
+           *     and signed with the same key as the installed app.
+           * Android checks the signature again itself, so a fake APK can never replace this app.
+           */
+          final class Updater {
+              interface Js { void js(String code); }
+
+              static final long MAX_APK = 150L * 1024 * 1024;
+              static final Pattern REPO = Pattern.compile("^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$");
+              static final Pattern TAG = Pattern.compile("^build-(\\d{1,9})$");
+              static final Pattern SHA = Pattern.compile("\\b([0-9a-f]{64})\\b");
+
+              /* Installer callbacks (InstallReceiver) can arrive while the app is in the background. */
+              static volatile Updater live;
+              static volatile Intent pendingConfirm;
+              static volatile String pendingFailure;
+
+              final Activity a;
+              final String apkName;
+              final Js ui;
+              final Executor pool;
+              String waitingForPermission;
+
+              Updater(Activity a, String apkName, Js ui, Executor pool) {
+                  this.a = a; this.apkName = apkName; this.ui = ui; this.pool = pool;
+              }
+
+              /* ---------- lifecycle: call from the activity ---------- */
+              void onResume() {
+                  live = this;
+                  Intent c = pendingConfirm;
+                  pendingConfirm = null;
+                  if (c != null) openInstaller(c);
+                  String f = pendingFailure;
+                  pendingFailure = null;
+                  if (f != null) fail(f);
+                  if (waitingForPermission != null && a.getPackageManager().canRequestPackageInstalls()) {
+                      final String n = waitingForPermission;
+                      waitingForPermission = null;
+                      pool.execute(() -> downloadAndInstall(n));
+                  }
+              }
+
+              void onPause() { if (live == this) live = null; }
+
+              static void confirmFromInstaller(Intent confirm) {
+                  Updater u = live;
+                  if (u != null) u.a.runOnUiThread(() -> u.openInstaller(confirm));
+                  else pendingConfirm = confirm;
+              }
+
+              static void failFromInstaller(String msg) {
+                  Updater u = live;
+                  if (u != null) u.fail(msg);
+                  else pendingFailure = msg;
+              }
+
+              void openInstaller(Intent confirm) {
+                  try { a.startActivity(confirm); } catch (Exception e) { fail("Cannot open installer"); }
+              }
+
+              /* ---------- info ---------- */
+              String repo() {
+                  String r = a.getString(R.string.gh_repo).trim();
+                  return REPO.matcher(r).matches() ? r : "";
+              }
+
+              long myVersion() {
+                  try { return a.getPackageManager().getPackageInfo(a.getPackageName(), 0).getLongVersionCode(); }
+                  catch (Exception e) { return 0; }
+              }
+
+              /** Background: asks GitHub for the newest build, answers onUpdateInfo(latest, mine, manual). latest = 0 means unknown / no internet. */
+              void check(final boolean manual) {
+                  pool.execute(() -> {
+                      long latest = 0;
+                      try {
+                          String r = repo();
+                          if (!r.isEmpty()) {
+                              HttpURLConnection c = open("https://api.github.com/repos/" + r + "/releases/latest", 8000);
+                              c.setRequestProperty("Accept", "application/vnd.github+json");
+                              if (c.getResponseCode() == 200) {
+                                  checkHost(c);
+                                  JSONObject j = new JSONObject(readAll(c.getInputStream(), 1 << 20));
+                                  Matcher m = TAG.matcher(j.optString("tag_name", ""));
+                                  if (m.matches()) latest = Long.parseLong(m.group(1));
+                              }
+                              c.disconnect();
+                          }
+                      } catch (Exception ignored) { }
+                      ui.js("window.onUpdateInfo&&onUpdateInfo(" + latest + "," + myVersion() + "," + manual + ")");
+                  });
+              }
+
+              /** UI thread or any: start installing build n (asks for "Install unknown apps" first if needed). */
+              void install(final String n) {
+                  a.runOnUiThread(() -> {
+                      if (!a.getPackageManager().canRequestPackageInstalls()) {
+                          waitingForPermission = n;
+                          CharSequence name = a.getApplicationInfo().loadLabel(a.getPackageManager());
+                          ui.js("window.toast&&toast(" + JSONObject.quote("Allow \"Install unknown apps\" for " + name + ", then press Back") + ")");
+                          try {
+                              a.startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + a.getPackageName())));
+                          } catch (Exception e) {
+                              waitingForPermission = null;
+                              fail("Cannot open settings");
+                          }
+                          return;
+                      }
+                      pool.execute(() -> downloadAndInstall(n));
+                  });
+              }
+
+              void fail(String msg) {
+                  ui.js("window.onUpdateFailed&&onUpdateFailed(" + JSONObject.quote(msg == null ? "" : msg) + ")");
+              }
+
+              void progress(int pct) {
+                  ui.js("window.onUpdateProgress&&onUpdateProgress(" + pct + ")");
+              }
+
+              /* ---------- download, verify, install ---------- */
+              void downloadAndInstall(String n) {
+                  File f = new File(a.getCacheDir(), "update.apk");
+                  PackageInstaller.Session s = null;
+                  try {
+                      String r = repo();
+                      if (r.isEmpty()) throw new Exception("Repository name missing in this build");
+                      String num = n == null ? "" : n.replaceAll("[^0-9]", "");
+                      if (num.isEmpty() || num.length() > 9) throw new Exception("Bad version number");
+                      if (Long.parseLong(num) <= myVersion()) throw new Exception("Already up to date");
+                      String base = "https://github.com/" + r + "/releases/download/build-" + num + "/";
+
+                      String expected = fetchChecksum(base + apkName + ".sha256");
+
+                      MessageDigest md = MessageDigest.getInstance("SHA-256");
+                      HttpURLConnection c = open(base + apkName, 30000);
+                      int code = c.getResponseCode();
+                      if (code != 200) throw new Exception("Download failed (HTTP " + code + ")");
+                      checkHost(c);
+                      long total = c.getContentLengthLong();
+                      if (total > MAX_APK) throw new Exception("File too large");
+                      long done = 0;
+                      try (InputStream in = c.getInputStream(); OutputStream out = new FileOutputStream(f)) {
+                          byte[] buf = new byte[65536];
+                          int rd, last = -1;
+                          while ((rd = in.read(buf)) > 0) {
+                              done += rd;
+                              if (done > MAX_APK) throw new Exception("File too large");
+                              md.update(buf, 0, rd);
+                              out.write(buf, 0, rd);
+                              if (total > 0) {
+                                  int pct = (int) (done * 95 / total);
+                                  if (pct != last) { last = pct; progress(pct); }
+                              }
+                          }
+                      }
+                      c.disconnect();
+                      if (total > 0 && done != total) throw new Exception("Download interrupted, try again");
+                      if (!hex(md.digest()).equals(expected)) throw new Exception("Checksum mismatch: file damaged, try again");
+
+                      verifyApk(f);
+
+                      PackageInstaller pi = a.getPackageManager().getPackageInstaller();
+                      PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
+                      params.setAppPackageName(a.getPackageName());
+                      params.setSize(f.length());
+                      int sid = pi.createSession(params);
+                      s = pi.openSession(sid);
+                      try (InputStream in = new FileInputStream(f); OutputStream out = s.openWrite("app.apk", 0, f.length())) {
+                          byte[] buf = new byte[65536];
+                          int rd;
+                          while ((rd = in.read(buf)) > 0) out.write(buf, 0, rd);
+                          s.fsync(out);
+                      }
+                      Intent i = new Intent(a, InstallReceiver.class);
+                      int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+                      PendingIntent pend = PendingIntent.getBroadcast(a, sid, i, flags);
+                      s.commit(pend.getIntentSender());
+                      s.close();
+                      s = null;
+                      progress(100);
+                  } catch (Exception e) {
+                      if (s != null) { try { s.abandon(); } catch (Exception ignored) { } }
+                      String m = e.getMessage();
+                      fail(m == null || m.isEmpty() ? e.getClass().getSimpleName() : m);
+                  } finally {
+                      //noinspection ResultOfMethodCallIgnored
+                      f.delete();
+                  }
+              }
+
+              /** The APK must be this app, newer than the installed one, and signed with the same key. */
+              void verifyApk(File f) throws Exception {
+                  PackageManager pm = a.getPackageManager();
+                  PackageInfo p = pm.getPackageArchiveInfo(f.getPath(), PackageManager.GET_SIGNING_CERTIFICATES);
+                  if (p == null) throw new Exception("Downloaded file is not a valid app");
+                  if (!a.getPackageName().equals(p.packageName)) throw new Exception("Wrong app in the update, refused");
+                  if (p.getLongVersionCode() <= myVersion()) throw new Exception("Update is not newer than the installed app");
+                  Signature[] theirs = signers(p.signingInfo);
+                  Signature[] mine = signers(pm.getPackageInfo(a.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES).signingInfo);
+                  // If Android could not read the certificates here, its installer still enforces the same rule.
+                  if (theirs != null && mine != null && !sameSigner(mine, theirs))
+                      throw new Exception("Update is signed with a different key, refused");
+              }
+
+              static Signature[] signers(SigningInfo si) {
+                  if (si == null) return null;
+                  Signature[] s = si.hasMultipleSigners() ? si.getApkContentsSigners() : si.getSigningCertificateHistory();
+                  return s == null || s.length == 0 ? null : s;
+              }
+
+              static boolean sameSigner(Signature[] mine, Signature[] theirs) {
+                  for (Signature x : mine)
+                      for (Signature y : theirs)
+                          if (Arrays.equals(x.toByteArray(), y.toByteArray())) return true;
+                  return false;
+              }
+
+              String fetchChecksum(String url) throws Exception {
+                  HttpURLConnection c = open(url, 15000);
+                  int code = c.getResponseCode();
+                  if (code != 200) throw new Exception("No checksum in this Release (HTTP " + code + ")");
+                  checkHost(c);
+                  Matcher m = SHA.matcher(readAll(c.getInputStream(), 4096).toLowerCase(Locale.ROOT));
+                  c.disconnect();
+                  if (!m.find()) throw new Exception("Bad checksum file in Release");
+                  return m.group(1);
+              }
+
+              static HttpURLConnection open(String url, int readTimeout) throws Exception {
+                  HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+                  c.setInstanceFollowRedirects(true);
+                  c.setConnectTimeout(15000);
+                  c.setReadTimeout(readTimeout);
+                  c.setUseCaches(false);
+                  return c;
+              }
+
+              /** Only HTTPS from GitHub (redirects go to *.githubusercontent.com). */
+              static void checkHost(HttpURLConnection c) throws Exception {
+                  URL u = c.getURL();
+                  String h = u.getHost() == null ? "" : u.getHost().toLowerCase(Locale.ROOT);
+                  boolean ok = "https".equals(u.getProtocol())
+                      && (h.equals("github.com") || h.equals("api.github.com") || h.endsWith(".githubusercontent.com"));
+                  if (!ok) throw new Exception("Unexpected download server: " + h);
+              }
+
+              static String readAll(InputStream in, int limit) throws Exception {
+                  ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                  byte[] buf = new byte[8192];
+                  int r;
+                  try (InputStream i = in) {
+                      while ((r = i.read(buf)) > 0) {
+                          bo.write(buf, 0, r);
+                          if (bo.size() > limit) throw new Exception("Response too large");
+                      }
+                  }
+                  return bo.toString("UTF-8");
+              }
+
+              static String hex(byte[] b) {
+                  StringBuilder sb = new StringBuilder(b.length * 2);
+                  for (byte x : b) sb.append(String.format(Locale.ROOT, "%02x", x));
+                  return sb.toString();
+              }
+          }
+          EOF_APP_SRC_MAIN_JAVA_COM_SHIP_MAINTCAM_UPDATER_JAVA
+          cat > app/src/main/res/drawable/ic_launcher.xml <<'EOF_APP_SRC_MAIN_RES_DRAWABLE_IC_LAUNCHER_XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
+              <path android:fillColor="#14202E" android:pathData="M10,2h28a8,8 0 0 1 8,8v28a8,8 0 0 1 -8,8h-28a8,8 0 0 1 -8,-8v-28a8,8 0 0 1 8,-8z" />
+              <path android:fillColor="#B23A2B" android:pathData="M8,34h9v6h-9z" />
+              <path android:fillColor="#7A9A3A" android:pathData="M19.5,34h9v6h-9z" />
+              <path android:fillColor="#3D8BD9" android:pathData="M31,34h9v6h-9z" />
+              <path android:fillColor="#FFFFFF" android:pathData="M17,11l2.5,-3h9l2.5,3h5a3,3 0 0 1 3,3v13a3,3 0 0 1 -3,3h-24a3,3 0 0 1 -3,-3v-13a3,3 0 0 1 3,-3z" />
+              <path android:fillColor="#14202E" android:pathData="M24,13.5a6.5,6.5 0 1 1 0,13a6.5,6.5 0 1 1 0,-13z" />
+              <path android:fillColor="#FFFFFF" android:pathData="M24,16a4,4 0 1 1 0,8a4,4 0 1 1 0,-8z" />
+          </vector>
+          EOF_APP_SRC_MAIN_RES_DRAWABLE_IC_LAUNCHER_XML
+
+      - name: Signing key from GitHub Secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: |
-          gradle assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk MaintenanceCamera.apk
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: MaintenanceCamera
-          path: MaintenanceCamera.apk
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          tag_name: build-${{ github.run_number }}
-          name: Maintenance Camera build ${{ github.run_number }}
-          files: MaintenanceCamera.apk
-          make_latest: true
+          if [ -z "$KEYSTORE_B64" 
