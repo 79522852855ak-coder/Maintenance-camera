@@ -128,7 +128,11 @@ jobs:
                           <category android:name="android.intent.category.LAUNCHER" />
                       </intent-filter>
                   </activity>
-                  <receiver android:name=".InstallReceiver" android:exported="false" />
+                  <provider
+                      android:name=".ApkProvider"
+                      android:authorities="${applicationId}.apkprovider"
+                      android:exported="false"
+                      android:grantUriPermissions="true" />
               </application>
           </manifest>
           EOF_APP_SRC_MAIN_ANDROIDMANIFEST_XML
@@ -728,36 +732,58 @@ jobs:
           </body>
           </html>
           EOF_APP_SRC_MAIN_ASSETS_INDEX_HTML
-          cat > app/src/main/java/com/ship/maintcam/InstallReceiver.java <<'EOF_APP_SRC_MAIN_JAVA_COM_SHIP_MAINTCAM_INSTALLRECEIVER_JAVA'
+          cat > app/src/main/java/com/ship/maintcam/ApkProvider.java <<'EOF_APP_SRC_MAIN_JAVA_COM_SHIP_MAINTCAM_APKPROVIDER_JAVA'
           package com.ship.maintcam;
 
-          import android.content.BroadcastReceiver;
-          import android.content.Context;
-          import android.content.Intent;
-          import android.content.pm.PackageInstaller;
+          import android.content.ContentProvider;
+          import android.content.ContentValues;
+          import android.database.Cursor;
+          import android.database.MatrixCursor;
+          import android.net.Uri;
+          import android.os.ParcelFileDescriptor;
+          import android.provider.OpenableColumns;
+
+          import java.io.File;
+          import java.io.FileNotFoundException;
 
           /**
-           * Answers from Android's installer. Not exported: other apps cannot send fake
-           * "install" intents here (the old version received them in the exported MainActivity).
+           * Gives Android's own installer read access to the downloaded, already verified update APK.
+           * Not exported: only an app we explicitly grant a URI to (the system installer) can read it.
            */
-          public class InstallReceiver extends BroadcastReceiver {
-              @Override
-              public void onReceive(Context ctx, Intent intent) {
-                  int st = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, -999);
-                  if (st == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-                      Intent confirm = intent.getParcelableExtra(Intent.EXTRA_INTENT);
-                      if (confirm == null) return;
-                      confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                      Updater.confirmFromInstaller(confirm);
-                  } else if (st == PackageInstaller.STATUS_FAILURE_ABORTED) {
-                      Updater.failFromInstaller("Cancelled");
-                  } else if (st != PackageInstaller.STATUS_SUCCESS) {
-                      String m = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
-                      Updater.failFromInstaller(m == null ? "Install error " + st : m);
-                  }
+          public class ApkProvider extends ContentProvider {
+              static final String MIME = "application/vnd.android.package-archive";
+
+              static Uri uriFor(android.content.Context c) {
+                  return Uri.parse("content://" + c.getPackageName() + ".apkprovider/update.apk");
               }
+
+              File file() { return Updater.apkFile(getContext()); }
+
+              @Override public boolean onCreate() { return true; }
+
+              @Override public String getType(Uri uri) { return MIME; }
+
+              @Override
+              public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+                  if (!"update.apk".equals(uri.getLastPathSegment()) || !"r".equals(mode)) throw new FileNotFoundException();
+                  File f = file();
+                  if (!f.isFile()) throw new FileNotFoundException();
+                  return ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY);
+              }
+
+              @Override
+              public Cursor query(Uri uri, String[] projection, String selection, String[] args, String sort) {
+                  MatrixCursor c = new MatrixCursor(new String[]{OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE});
+                  File f = file();
+                  if (f.isFile()) c.addRow(new Object[]{"update.apk", f.length()});
+                  return c;
+              }
+
+              @Override public Uri insert(Uri uri, ContentValues v) { return null; }
+              @Override public int delete(Uri uri, String s, String[] a) { return 0; }
+              @Override public int update(Uri uri, ContentValues v, String s, String[] a) { return 0; }
           }
-          EOF_APP_SRC_MAIN_JAVA_COM_SHIP_MAINTCAM_INSTALLRECEIVER_JAVA
+          EOF_APP_SRC_MAIN_JAVA_COM_SHIP_MAINTCAM_APKPROVIDER_JAVA
           cat > app/src/main/java/com/ship/maintcam/MainActivity.java <<'EOF_APP_SRC_MAIN_JAVA_COM_SHIP_MAINTCAM_MAINACTIVITY_JAVA'
           package com.ship.maintcam;
 
@@ -1291,22 +1317,18 @@ jobs:
           package com.ship.maintcam;
 
           import android.app.Activity;
-          import android.app.PendingIntent;
           import android.content.Intent;
           import android.content.pm.PackageInfo;
-          import android.content.pm.PackageInstaller;
           import android.content.pm.PackageManager;
           import android.content.pm.Signature;
           import android.content.pm.SigningInfo;
           import android.net.Uri;
-          import android.os.Build;
           import android.provider.Settings;
 
           import org.json.JSONObject;
 
           import java.io.ByteArrayOutputStream;
           import java.io.File;
-          import java.io.FileInputStream;
           import java.io.FileOutputStream;
           import java.io.InputStream;
           import java.io.OutputStream;
@@ -1326,6 +1348,9 @@ jobs:
            *  2) match the SHA-256 checksum published next to it in the Release;
            *  3) be this same app (same package name), newer than the installed one,
            *     and signed with the same key as the installed app.
+           * Then the APK is handed to Android's own installer (system "Update" window).
+           * Android 17 blocks apps from installing their own update directly
+           * ("Self update is blocked by unknown source package"), the system installer is allowed.
            * Android checks the signature again itself, so a fake APK can never replace this app.
            */
           final class Updater {
@@ -1335,11 +1360,6 @@ jobs:
               static final Pattern REPO = Pattern.compile("^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$");
               static final Pattern TAG = Pattern.compile("^build-(\\d{1,9})$");
               static final Pattern SHA = Pattern.compile("\\b([0-9a-f]{64})\\b");
-
-              /* Installer callbacks (InstallReceiver) can arrive while the app is in the background. */
-              static volatile Updater live;
-              static volatile Intent pendingConfirm;
-              static volatile String pendingFailure;
 
               final Activity a;
               final String apkName;
@@ -1353,13 +1373,6 @@ jobs:
 
               /* ---------- lifecycle: call from the activity ---------- */
               void onResume() {
-                  live = this;
-                  Intent c = pendingConfirm;
-                  pendingConfirm = null;
-                  if (c != null) openInstaller(c);
-                  String f = pendingFailure;
-                  pendingFailure = null;
-                  if (f != null) fail(f);
                   if (waitingForPermission != null && a.getPackageManager().canRequestPackageInstalls()) {
                       final String n = waitingForPermission;
                       waitingForPermission = null;
@@ -1367,22 +1380,27 @@ jobs:
                   }
               }
 
-              void onPause() { if (live == this) live = null; }
+              void onPause() { }
 
-              static void confirmFromInstaller(Intent confirm) {
-                  Updater u = live;
-                  if (u != null) u.a.runOnUiThread(() -> u.openInstaller(confirm));
-                  else pendingConfirm = confirm;
+              static File apkFile(android.content.Context c) {
+                  File d = new File(c.getCacheDir(), "updates");
+                  //noinspection ResultOfMethodCallIgnored
+                  d.mkdirs();
+                  return new File(d, "update.apk");
               }
 
-              static void failFromInstaller(String msg) {
-                  Updater u = live;
-                  if (u != null) u.fail(msg);
-                  else pendingFailure = msg;
-              }
-
-              void openInstaller(Intent confirm) {
-                  try { a.startActivity(confirm); } catch (Exception e) { fail("Cannot open installer"); }
+              /** Opens Android's installer window for the verified APK. */
+              void openSystemInstaller() {
+                  a.runOnUiThread(() -> {
+                      try {
+                          Intent i = new Intent(Intent.ACTION_VIEW);
+                          i.setDataAndType(ApkProvider.uriFor(a), ApkProvider.MIME);
+                          i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                          a.startActivity(i);
+                      } catch (Exception e) {
+                          fail("Cannot open Android installer");
+                      }
+                  });
               }
 
               /* ---------- info ---------- */
@@ -1447,8 +1465,10 @@ jobs:
 
               /* ---------- download, verify, install ---------- */
               void downloadAndInstall(String n) {
-                  File f = new File(a.getCacheDir(), "update.apk");
-                  PackageInstaller.Session s = null;
+                  File f = apkFile(a);
+                  //noinspection ResultOfMethodCallIgnored
+                  f.delete();
+                  boolean ok = false;
                   try {
                       String r = repo();
                       if (r.isEmpty()) throw new Exception("Repository name missing in this build");
@@ -1487,32 +1507,15 @@ jobs:
 
                       verifyApk(f);
 
-                      PackageInstaller pi = a.getPackageManager().getPackageInstaller();
-                      PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
-                      params.setAppPackageName(a.getPackageName());
-                      params.setSize(f.length());
-                      int sid = pi.createSession(params);
-                      s = pi.openSession(sid);
-                      try (InputStream in = new FileInputStream(f); OutputStream out = s.openWrite("app.apk", 0, f.length())) {
-                          byte[] buf = new byte[65536];
-                          int rd;
-                          while ((rd = in.read(buf)) > 0) out.write(buf, 0, rd);
-                          s.fsync(out);
-                      }
-                      Intent i = new Intent(a, InstallReceiver.class);
-                      int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
-                      PendingIntent pend = PendingIntent.getBroadcast(a, sid, i, flags);
-                      s.commit(pend.getIntentSender());
-                      s.close();
-                      s = null;
+                      ok = true;
+                      openSystemInstaller();
                       progress(100);
                   } catch (Exception e) {
-                      if (s != null) { try { s.abandon(); } catch (Exception ignored) { } }
                       String m = e.getMessage();
                       fail(m == null || m.isEmpty() ? e.getClass().getSimpleName() : m);
                   } finally {
                       //noinspection ResultOfMethodCallIgnored
-                      f.delete();
+                      if (!ok) f.delete();
                   }
               }
 
