@@ -133,6 +133,7 @@ jobs:
           import android.content.pm.PackageManager;
           import android.database.Cursor;
           import android.graphics.Bitmap;
+          import android.graphics.ImageDecoder;
           import android.net.Uri;
           import android.os.Build;
           import android.os.Bundle;
@@ -152,7 +153,12 @@ jobs:
           import org.json.JSONArray;
           import org.json.JSONObject;
 
+          import java.io.BufferedOutputStream;
           import java.io.ByteArrayOutputStream;
+          import java.io.IOException;
+          import java.nio.charset.StandardCharsets;
+          import java.util.zip.ZipEntry;
+          import java.util.zip.ZipOutputStream;
           import java.io.InputStream;
           import java.io.OutputStream;
           import java.net.HttpURLConnection;
@@ -172,6 +178,9 @@ jobs:
               final ExecutorService pool = Executors.newFixedThreadPool(3);
               Uri pendingDelete;
               String pendingInstall;
+              volatile Uri lastReport;
+              static final String DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+              static final int MAXPX = 1100;
               static final String ACTION_INSTALL = "com.ship.maintcam.INSTALL_STATUS";
 
               @Override
@@ -380,7 +389,233 @@ jobs:
                   }
               }
 
+              /* ---------- report .docx ---------- */
+              static String x(String s) {
+                  if (s == null) return "";
+                  StringBuilder b = new StringBuilder();
+                  for (char ch : s.toCharArray()) {
+                      switch (ch) {
+                          case '&': b.append("&amp;"); break;
+                          case '<': b.append("&lt;"); break;
+                          case '>': b.append("&gt;"); break;
+                          case '"': b.append("&quot;"); break;
+                          default: if (ch >= 0x20 || ch == '\t') b.append(ch);
+                      }
+                  }
+                  return b.toString();
+              }
+
+              static void put(ZipOutputStream z, String name, byte[] data) throws IOException {
+                  z.putNextEntry(new ZipEntry(name));
+                  z.write(data);
+                  z.closeEntry();
+              }
+
+              static byte[] u8(String s) { return s.getBytes(StandardCharsets.UTF_8); }
+
+              byte[] photoJpeg(String id, int[] wh) throws Exception {
+                  Uri u = ContentUris.withAppendedId(EXT, Long.parseLong(id));
+                  ImageDecoder.Source src = ImageDecoder.createSource(getContentResolver(), u);
+                  Bitmap b = ImageDecoder.decodeBitmap(src, (dec, info, so) -> {
+                      int m = Math.max(info.getSize().getWidth(), info.getSize().getHeight());
+                      dec.setTargetSampleSize(Math.max(1, m / MAXPX));
+                      dec.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE);
+                  });
+                  int w = b.getWidth(), h = b.getHeight();
+                  float sc = Math.min(1f, (float) MAXPX / Math.max(w, h));
+                  if (sc < 1f) {
+                      Bitmap b2 = Bitmap.createScaledBitmap(b, Math.max(1, Math.round(w * sc)), Math.max(1, Math.round(h * sc)), true);
+                      b.recycle();
+                      b = b2;
+                  }
+                  ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                  b.compress(Bitmap.CompressFormat.JPEG, 72, bo);
+                  wh[0] = b.getWidth();
+                  wh[1] = b.getHeight();
+                  b.recycle();
+                  return bo.toByteArray();
+              }
+
+              static final int TBL = 10772, COL = 3590;
+
+              static String cellOpen(int w) {
+                  return "<w:tc><w:tcPr><w:tcW w:w=\"" + w + "\" w:type=\"dxa\"/><w:vAlign w:val=\"center\"/></w:tcPr>";
+              }
+
+              static String wideRow(String text, String fill, String color, int sz) {
+                  return "<w:tr><w:trPr><w:cantSplit/></w:trPr><w:tc><w:tcPr><w:tcW w:w=\"" + TBL + "\" w:type=\"dxa\"/><w:gridSpan w:val=\"3\"/>"
+                      + "<w:shd w:val=\"clear\" w:color=\"auto\" w:fill=\"" + fill + "\"/></w:tcPr>"
+                      + "<w:p><w:pPr><w:keepNext/><w:spacing w:before=\"40\" w:after=\"40\"/></w:pPr><w:r><w:rPr><w:b/><w:color w:val=\"" + color + "\"/><w:sz w:val=\"" + sz + "\"/></w:rPr>"
+                      + "<w:t xml:space=\"preserve\">" + x(text) + "</w:t></w:r></w:p></w:tc></w:tr>";
+              }
+
+              void makeReport(String json) {
+                  Uri out = null;
+                  try {
+                      JSONObject spec = new JSONObject(json);
+                      String fileName = spec.getString("fileName");
+                      JSONArray jobs = spec.getJSONArray("jobs");
+                      int total = 0, done = 0;
+                      for (int j = 0; j < jobs.length(); j++) {
+                          JSONArray rows = jobs.getJSONObject(j).getJSONArray("rows");
+                          for (int r = 0; r < rows.length(); r++)
+                              for (int c = 0; c < 3; c++) if (!rows.getJSONArray(r).optString(c, "").isEmpty()) total++;
+                      }
+
+                      ContentValues v = new ContentValues();
+                      v.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+                      v.put(MediaStore.MediaColumns.MIME_TYPE, DOCX);
+                      v.put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Maintenance/");
+                      out = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+                      if (out == null) throw new Exception("Cannot create file");
+
+                      StringBuilder body = new StringBuilder();
+                      StringBuilder rels = new StringBuilder();
+                      int img = 0;
+                      try (OutputStream os = getContentResolver().openOutputStream(out);
+                           ZipOutputStream zip = new ZipOutputStream(new BufferedOutputStream(os))) {
+
+                          String title = spec.optString("title", "");
+                          if (!title.isEmpty()) {
+                              body.append("<w:p><w:pPr><w:spacing w:after=\"0\"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"28\"/></w:rPr><w:t xml:space=\"preserve\">")
+                                  .append(x(title)).append("</w:t></w:r></w:p>");
+                              String sub = spec.optString("subtitle", "");
+                              body.append("<w:p><w:pPr><w:spacing w:after=\"120\"/></w:pPr><w:r><w:rPr><w:color w:val=\"555555\"/><w:sz w:val=\"18\"/></w:rPr><w:t xml:space=\"preserve\">")
+                                  .append(x(sub)).append("</w:t></w:r></w:p>");
+                          }
+                          body.append("<w:tbl><w:tblPr><w:tblW w:w=\"").append(TBL).append("\" w:type=\"dxa\"/><w:jc w:val=\"center\"/><w:tblBorders>");
+                          for (String side : new String[]{"top", "left", "bottom", "right", "insideH", "insideV"})
+                              body.append("<w:").append(side).append(" w:val=\"single\" w:sz=\"4\" w:space=\"0\" w:color=\"000000\"/>");
+                          body.append("</w:tblBorders><w:tblLayout w:type=\"fixed\"/><w:tblCellMar><w:top w:w=\"28\" w:type=\"dxa\"/><w:left w:w=\"57\" w:type=\"dxa\"/>")
+                              .append("<w:bottom w:w=\"28\" w:type=\"dxa\"/><w:right w:w=\"57\" w:type=\"dxa\"/></w:tblCellMar></w:tblPr>")
+                              .append("<w:tblGrid><w:gridCol w:w=\"").append(COL).append("\"/><w:gridCol w:w=\"").append(COL + 1).append("\"/><w:gridCol w:w=\"").append(COL + 1).append("\"/></w:tblGrid>");
+
+                          JSONArray hd = spec.optJSONArray("headers");
+                          body.append("<w:tr><w:trPr><w:tblHeader/><w:cantSplit/></w:trPr>");
+                          for (int c = 0; c < 3; c++) {
+                              String t = hd != null ? hd.optString(c, "") : "";
+                              body.append(cellOpen(c == 0 ? COL : COL + 1))
+                                  .append("<w:p><w:pPr><w:jc w:val=\"center\"/><w:spacing w:before=\"100\" w:after=\"100\"/></w:pPr><w:r><w:rPr><w:b/><w:sz w:val=\"22\"/></w:rPr><w:t>")
+                                  .append(x(t)).append("</w:t></w:r></w:p></w:tc>");
+                          }
+                          body.append("</w:tr>");
+
+                          for (int j = 0; j < jobs.length(); j++) {
+                              JSONObject job = jobs.getJSONObject(j);
+                              String area = job.optString("area", "");
+                              if (!area.isEmpty()) body.append(wideRow(area.toUpperCase(), "1F3864", "FFFFFF", 22));
+                              body.append(wideRow(job.optString("caption", ""), "D9D9D9", "000000", 20));
+                              JSONArray rows = job.getJSONArray("rows");
+                              for (int r = 0; r < rows.length(); r++) {
+                                  JSONArray row = rows.getJSONArray(r);
+                                  body.append("<w:tr><w:trPr><w:cantSplit/></w:trPr>");
+                                  for (int c = 0; c < 3; c++) {
+                                      String id = row.optString(c, "");
+                                      body.append(cellOpen(c == 0 ? COL : COL + 1)).append("<w:p><w:pPr><w:jc w:val=\"center\"/><w:spacing w:before=\"0\" w:after=\"0\"/></w:pPr>");
+                                      if (!id.isEmpty()) {
+                                          try {
+                                              int[] wh = new int[2];
+                                              byte[] jpg = photoJpeg(id, wh);
+                                              img++;
+                                              put(zip, "word/media/image" + img + ".jpeg", jpg);
+                                              rels.append("<Relationship Id=\"rIdImg").append(img).append("\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/image\" Target=\"media/image")
+                                                  .append(img).append(".jpeg\"/>");
+                                              long cx = 2160000L, cy = cx * wh[1] / Math.max(1, wh[0]);
+                                              if (cy > 3060000L) { cy = 3060000L; cx = cy * wh[0] / Math.max(1, wh[1]); }
+                                              body.append("<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"").append(cx).append("\" cy=\"").append(cy).append("\"/>")
+                                                  .append("<wp:docPr id=\"").append(img).append("\" name=\"Picture ").append(img).append("\"/>")
+                                                  .append("<a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic>")
+                                                  .append("<pic:nvPicPr><pic:cNvPr id=\"").append(img).append("\" name=\"image").append(img).append(".jpeg\"/><pic:cNvPicPr/></pic:nvPicPr>")
+                                                  .append("<pic:blipFill><a:blip r:embed=\"rIdImg").append(img).append("\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>")
+                                                  .append("<pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"").append(cx).append("\" cy=\"").append(cy).append("\"/></a:xfrm>")
+                                                  .append("<a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>");
+                                          } catch (Exception pe) {
+                                              body.append("<w:r><w:rPr><w:color w:val=\"B23A2B\"/><w:sz w:val=\"16\"/></w:rPr><w:t>photo missing</w:t></w:r>");
+                                          }
+                                          done++;
+                                          js("window.onReportProgress&&onReportProgress(" + done + "," + total + ")");
+                                      }
+                                      body.append("</w:p></w:tc>");
+                                  }
+                                  body.append("</w:tr>");
+                              }
+                          }
+                          body.append("</w:tbl><w:p/>");
+
+                          String doc = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                              + "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\""
+                              + " xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\""
+                              + " xmlns:wp=\"http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing\""
+                              + " xmlns:a=\"http://schemas.openxmlformats.org/drawingml/2006/main\""
+                              + " xmlns:pic=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><w:body>"
+                              + body
+                              + "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/><w:pgMar w:top=\"567\" w:right=\"567\" w:bottom=\"567\" w:left=\"567\" w:header=\"284\" w:footer=\"284\" w:gutter=\"0\"/></w:sectPr>"
+                              + "</w:body></w:document>";
+                          put(zip, "word/document.xml", u8(doc));
+                          put(zip, "word/_rels/document.xml.rels", u8("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                              + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                              + "<Relationship Id=\"rIdStyles\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>"
+                              + rels + "</Relationships>"));
+                          put(zip, "word/styles.xml", u8("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                              + "<w:styles xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:docDefaults>"
+                              + "<w:rPrDefault><w:rPr><w:rFonts w:ascii=\"Calibri\" w:hAnsi=\"Calibri\" w:eastAsia=\"Calibri\" w:cs=\"Calibri\"/><w:sz w:val=\"20\"/><w:szCs w:val=\"20\"/><w:lang w:val=\"en-GB\"/></w:rPr></w:rPrDefault>"
+                              + "<w:pPrDefault><w:pPr><w:spacing w:after=\"0\" w:line=\"240\" w:lineRule=\"auto\"/></w:pPr></w:pPrDefault></w:docDefaults>"
+                              + "<w:style w:type=\"paragraph\" w:default=\"1\" w:styleId=\"Normal\"><w:name w:val=\"Normal\"/></w:style></w:styles>"));
+                          put(zip, "_rels/.rels", u8("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                              + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                              + "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>"));
+                          put(zip, "[Content_Types].xml", u8("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>"
+                              + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+                              + "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+                              + "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+                              + "<Default Extension=\"jpeg\" ContentType=\"image/jpeg\"/>"
+                              + "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>"
+                              + "<Override PartName=\"/word/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml\"/>"
+                              + "</Types>"));
+                      }
+                      String shown = fileName;
+                      try (Cursor c = getContentResolver().query(out, new String[]{MediaStore.MediaColumns.DISPLAY_NAME}, null, null, null)) {
+                          if (c != null && c.moveToFirst() && c.getString(0) != null) shown = c.getString(0);
+                      } catch (Exception ignored) { }
+                      lastReport = out;
+                      js("window.onReportDone&&onReportDone(true,'" + jsq(shown) + "')");
+                  } catch (Throwable e) {
+                      if (out != null) deleteQuiet(out);
+                      js("window.onReportDone&&onReportDone(false,'" + jsq(e.getMessage()) + "')");
+                  }
+              }
+
               class Bridge {
+                  @JavascriptInterface
+                  public void buildReport(final String json) { pool.execute(() -> makeReport(json)); }
+
+                  @JavascriptInterface
+                  public void shareReport() {
+                      ui.post(() -> {
+                          if (lastReport == null) return;
+                          try {
+                              Intent i = new Intent(Intent.ACTION_SEND);
+                              i.setType(DOCX);
+                              i.putExtra(Intent.EXTRA_STREAM, lastReport);
+                              i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                              startActivity(Intent.createChooser(i, "Send report"));
+                          } catch (Exception e) { js("toast('No app to send the file')"); }
+                      });
+                  }
+
+                  @JavascriptInterface
+                  public void openReport() {
+                      ui.post(() -> {
+                          if (lastReport == null) return;
+                          try {
+                              Intent i = new Intent(Intent.ACTION_VIEW);
+                              i.setDataAndType(lastReport, DOCX);
+                              i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                              startActivity(i);
+                          } catch (Exception e) { js("toast('No app to open .docx – use Send or copy it to the PC')"); }
+                      });
+                  }
+
                   @JavascriptInterface
                   public String appVersion() { return String.valueOf(myVersion()); }
 
@@ -589,6 +824,27 @@ jobs:
           #upd span{flex:1}
           #upd button{background:var(--blue);color:#fff;border:0;border-radius:8px;padding:9px 14px;font-weight:600}
           #upd button:disabled{opacity:.5}
+          .fab.rep{right:auto;left:16px;background:#fff;color:var(--ink);border:1px solid var(--line)}
+          .rows{font-size:12px;color:var(--mute);white-space:nowrap}
+          .colh,.rowp{display:grid;grid-template-columns:22px repeat(3,minmax(0,1fr));gap:6px;margin:0 12px;align-items:center}
+          .colh{position:sticky;top:62px;z-index:4;background:var(--bg);padding:8px 0 6px}
+          .colh .pill{text-align:center;font-size:11px;padding:4px 2px}
+          .rowp{margin-bottom:6px;background:#fff;border-radius:10px;padding:6px 6px 6px 0}
+          .rn{font-size:13px;color:var(--mute);text-align:center;display:flex;flex-direction:column;align-items:center;gap:6px}
+          .rx{border:0;background:#f1d7d3;color:#b23a2b;border-radius:50%;width:22px;height:22px;font-size:11px;padding:0}
+          .addrow{display:block;width:calc(100% - 24px);margin:8px 12px;border:2px dashed var(--line);background:#fff;border-radius:10px;padding:14px;font-size:16px;font-weight:600;color:var(--blue)}
+          .lbl{display:block;font-size:13px;color:var(--mute);margin:10px 0 6px}
+          .lbl:first-child{margin-top:0}
+          .inp{width:100%;padding:12px;font-size:16px;border:1px solid var(--line);border-radius:10px}
+          .seg{display:flex;flex-wrap:wrap;gap:6px}
+          .seg button{border:1px solid var(--line);background:#fff;border-radius:16px;padding:7px 12px;font-size:14px;color:var(--ink)}
+          .seg button.on{background:#14202e;color:#fff;border-color:#14202e}
+          .chk{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid #eef0f3;font-size:15px;line-height:1.3}
+          .chk input{width:22px;height:22px;flex:none;margin:0}
+          .chk small{display:block;color:var(--mute);font-size:12px;margin-top:3px}
+          .lnk{border:0;background:none;color:var(--blue);font-size:14px;padding:4px 6px}
+          .btn:disabled{opacity:.45}
+          .okbox{margin-top:14px;background:#e8f5e9;border:1px solid #a5d6a7;border-radius:12px;padding:12px}
           #toast{position:fixed;left:50%;bottom:90px;transform:translateX(-50%);background:#14202e;color:#fff;padding:10px 18px;border-radius:20px;font-size:15px;z-index:30;opacity:0;transition:opacity .2s;pointer-events:none}
           #toast.show{opacity:1}
           .hint{margin:4px 12px 0;font-size:13px;color:var(--mute)}
@@ -610,10 +866,12 @@ jobs:
             </header>
             <div id="upd"><span id="updt"></span><button id="updb" onclick="doUpdate()">Install</button></div>
             <div id="list"></div>
+            <button class="fab rep" onclick="openReport()">📄 Report</button>
             <button class="fab" onclick="newJob()">＋ New job</button>
           </div>
 
           <div id="itemView" style="display:none"></div>
+          <div id="reportView" style="display:none"></div>
           <div id="modal"></div>
           <div id="toast"></div>
 
@@ -667,8 +925,10 @@ jobs:
           function photosOf(it, stage) {
             const f = clean(it.area);
             return photos.filter(p => p.area === f && p.base === it.base && (!stage || p.stage === stage))
-                         .sort((a, b) => a.n - b.n || a.date - b.date);
+                         .sort((a, b) => a.n - b.n || a.date - b.date || (+a.id) - (+b.id));
           }
+          function slot(it, stage, n) { const ps = photosOf(it, stage).filter(p => p.n === n); return ps.length ? ps[ps.length - 1] : null; }
+          function rowCount(it) { return Math.max(it.rows || 1, photosOf(it).reduce((m, p) => Math.max(m, p.n), 0)); }
           function weekStart(d) { const x = new Date(d); x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); return x.getTime(); }
           function isoWeek(d) {
             const t = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
@@ -679,9 +939,10 @@ jobs:
           function status(it) {
             const all = photosOf(it);
             const ws = weekStart(Date.now());
+            const used = [...new Set(all.map(p => p.n))];
             return {
               n: all.length,
-              done: all.some(p => p.stage === 'After'),
+              done: used.length > 0 && used.every(n => slot(it, 'After', n)),
               week: all.some(p => p.date >= ws)
             };
           }
@@ -743,54 +1004,78 @@ jobs:
             const st = status(it);
             const tiles = STAGES.map(s => {
               const ps = photosOf(it, s);
-              if (!ps.length) return '<button class="tile" onclick="shoot(\'' + it.id + '\',\'' + s + '\')"><span class="tag ' + s + '">' + s.toUpperCase() + '</span><span class="cam">📷</span><span>Tap to shoot</span></button>';
+              if (!ps.length) return '<button class="tile" onclick="shootNext(\'' + it.id + '\',\'' + s + '\')"><span class="tag ' + s + '">' + s.toUpperCase() + '</span><span class="cam">📷</span><span>Tap to shoot</span></button>';
               const p = s === 'Before' ? ps[0] : ps[ps.length - 1];
               return '<button class="tile has" onclick="openItem(\'' + it.id + '\')">' + img(p.id) + '<span class="tag ' + s + '">' + s.toUpperCase() + '</span>' + (ps.length > 1 ? '<span class="cnt">' + ps.length + '</span>' : '') + '</button>';
             }).join('');
+            const rc = rowCount(it);
             return '<div class="card"><div class="ct" onclick="openItem(\'' + it.id + '\')"><div class="t">' +
               (view.area === 'All' || view.q ? '<div class="al">' + esc(it.area) + '</div>' : '') + esc(it.title) + '</div>' +
-              (st.done ? '<span class="done">Done ✓</span>' : '') + '</div><div class="tiles">' + tiles + '</div></div>';
+              (st.done ? '<span class="done">Done ✓</span>' : (rc > 1 ? '<span class="rows">' + rc + ' rows ›</span>' : '')) + '</div><div class="tiles">' + tiles + '</div></div>';
           }
 
-          /* ---------- job screen ---------- */
+          /* ---------- job screen: rows of Before / Work / After ---------- */
           function openItem(id) { view.item = id; render(); window.scrollTo(0, 0); }
           function closeItem() { view.item = null; render(); }
           function renderItem() {
             const it = itemById(view.item);
             if (!it) { view.item = null; return render(); }
+            const rc = rowCount(it);
             let h = '<div class="ibar"><button class="ib" onclick="closeItem()" aria-label="Back">←</button><div><div class="al">' + esc(it.area) +
               '</div><div class="tt">' + esc(it.title) + '</div></div><button class="ib" onclick="jobMenu()" aria-label="Job menu">⋯</button></div>';
-            STAGES.forEach(s => {
-              const ps = photosOf(it, s);
-              h += '<div class="sec"><div class="sh"><span class="pill ' + s + '">' + s.toUpperCase() + '</span>' +
-                (ps.length ? ps.length + ' photo' + (ps.length > 1 ? 's' : '') : 'no photos yet') + '</div><div class="grid">';
-              ps.forEach(p => { h += '<button class="th" onclick="photoSheet(\'' + p.id + '\')">' + img(p.id) + '<span class="no">' + p.n + '</span></button>'; });
-              h += '<button class="add" onclick="shoot(\'' + it.id + '\',\'' + s + '\')"><span class="cam">📷</span>Add ' + s.toUpperCase() + '</button></div></div>';
-            });
-            h += '<div class="hint" style="margin:14px 16px 30px">Saved to phone: Pictures/Maintenance/' + esc(clean(it.area)) + '/<br>File name: ' + esc(it.base) + ' - Before 01.jpg</div>';
+            h += '<div class="colh"><span></span>' + STAGES.map(s => '<span class="pill ' + s + '">' + (s === 'Work' ? 'WORK' : s.toUpperCase()) + '</span>').join('') + '</div>';
+            for (let n = 1; n <= rc; n++) {
+              const cells = STAGES.map(s => {
+                const p = slot(it, s, n);
+                return p ? '<button class="th" onclick="photoSheet(\'' + p.id + '\')">' + img(p.id) + '</button>'
+                         : '<button class="add" onclick="shoot(\'' + it.id + '\',\'' + s + '\',' + n + ')"><span class="cam">📷</span>' + s + '</button>';
+              }).join('');
+              const empty = !STAGES.some(s => slot(it, s, n));
+              h += '<div class="rowp"><div class="rn">' + n + (empty && n === rc && n > 1 ? '<button class="rx" onclick="removeRow(\'' + it.id + '\')" aria-label="Remove row">✕</button>' : '') + '</div>' + cells + '</div>';
+            }
+            h += '<button class="addrow" onclick="addRow(\'' + it.id + '\')">＋ Add row</button>';
+            h += '<div class="hint" style="margin:14px 16px 30px">Each row is one line of the report: BEFORE · MAINTENANCE · AFTER.<br>Saved to phone: Pictures/Maintenance/' + esc(clean(it.area)) + '/</div>';
             $('itemView').innerHTML = h;
             hookThumbs();
           }
+          function addRow(id) { const it = itemById(id); it.rows = rowCount(it) + 1; save(); renderItem(); window.scrollTo(0, document.body.scrollHeight); }
+          function removeRow(id) { const it = itemById(id); it.rows = Math.max(1, rowCount(it) - 1); save(); renderItem(); }
           function render() {
-            const inItem = !!view.item;
-            $('listView').style.display = inItem ? 'none' : '';
-            $('itemView').style.display = inItem ? '' : 'none';
-            if (inItem) renderItem(); else renderList();
+            const mode = view.report ? 'report' : view.item ? 'item' : 'list';
+            $('listView').style.display = mode === 'list' ? '' : 'none';
+            $('itemView').style.display = mode === 'item' ? '' : 'none';
+            $('reportView').style.display = mode === 'report' ? '' : 'none';
+            if (mode === 'item') renderItem(); else if (mode === 'list') renderList(); else renderReport();
           }
 
           /* ---------- camera ---------- */
-          function shoot(itemId, stage) {
+          let replacing = null;
+          function shoot(itemId, stage, n, replaceId) {
             const it = itemById(itemId);
-            const n = photosOf(it, stage).reduce((m, p) => Math.max(m, p.n), 0) + 1;
+            if (n > rowCount(it)) { it.rows = n; save(); }
             const name = it.base + ' - ' + stage + ' ' + String(n).padStart(2, '0') + '.jpg';
+            replacing = replaceId || null;
             if (HAS) Android.takePhoto(clean(it.area), name);
             else toast('Camera works only in the Android app');
           }
+          function shootNext(itemId, stage) {
+            const it = itemById(itemId), rc = rowCount(it);
+            let n = 1; while (n <= rc && slot(it, stage, n)) n++;
+            shoot(itemId, stage, n);
+          }
           window.onPhotoResult = function (ok, msg) {
+            const old = replacing; replacing = null;
+            if (ok && old && HAS) { silentDelete = true; Android.deletePhoto(old); }
             scan(); render();
-            if (ok) toast('Saved ✓'); else if (msg) toast(msg);
+            if (ok) toast(old ? 'Replaced ✓' : 'Saved ✓'); else if (msg) toast(msg);
           };
-          window.onDeleted = function (ok) { closeModal(); scan(); render(); toast(ok ? 'Photo deleted' : 'Not deleted'); };
+          let silentDelete = false;
+          window.onDeleted = function (ok) {
+            const quiet = silentDelete; silentDelete = false;
+            if (!quiet) closeModal();
+            scan(); render();
+            if (!quiet) toast(ok ? 'Photo deleted' : 'Not deleted');
+          };
           window.onResumeApp = function () {
             scan(); render();
             if (Date.now() - upd.lastCheck > 3600e3) checkUpdate(false);
@@ -810,7 +1095,8 @@ jobs:
               '<li><b>Pick an area</b> at the top: Deck, Truck deck… Add a new one with <b>＋ Area</b>.</li>' +
               '<li><b>＋ New job</b>: type the job, e.g. <i>O-28/26 Walkway port side</i>.</li>' +
               '<li>Every job has 3 boxes: <b style="color:var(--Before)">BEFORE</b> · <b style="color:var(--Work)">WORK</b> · <b style="color:var(--After)">AFTER</b>.<br>' +
-              'Empty box → tap → take the photo.<br>Box with a photo → tap → see all photos of the job, add more.</li>' +
+              'Empty box → tap → take the photo.<br>Inside a job: one row = one line of the report. <b>＋ Add row</b> for more photos.</li>' +
+              '<li><b>📄 Report</b>: tick the jobs → Build report → Send. A .docx like the weekly report is made on the phone.</li>' +
               '<li><b>Search</b> finds a job in any area by any word.</li>' +
               '<li>Photos are saved on the phone in <b>Pictures/Maintenance/</b>, one folder per area. Copy them to the PC by USB.</li></ol>' +
               '<p style="color:var(--mute);font-size:13px">Version: build ' + (myBuild() || '–') + '. Updates are checked automatically when the phone has internet.</p>' +
@@ -872,22 +1158,24 @@ jobs:
           function jobMenu() {
             const it = itemById(view.item), has = photosOf(it).length > 0;
             modal('<h2>' + esc(it.title) + '</h2><div class="btns">' +
-              '<button class="btn" onclick="renameJob()">Rename</button>' +
+              '<button class="btn" onclick="renameJob()">Edit job text</button>' +
               '<button class="btn" onclick="toggleArchive()">' + (it.archived ? 'Restore from archive' : 'Archive (hide from list)') + '</button>' +
               '<button class="btn red" onclick="delJob()">Delete job</button>' +
               '<button class="btn pri" onclick="closeModal()">Close</button></div>' +
-              (has ? '<p style="color:var(--mute);font-size:13px">Job has photos: rename and delete are locked so the files stay matched.</p>' : ''));
+              (has ? '<p style="color:var(--mute);font-size:13px">Job text is the line shown in the report. Delete is locked while the job has photos.</p>' : ''));
           }
           function renameJob() {
             const it = itemById(view.item);
-            if (photosOf(it).length) return toast('Job has photos – cannot rename');
-            modal('<h2>Rename job</h2><input id="jr" value="' + esc(it.title) + '"><div class="err" id="jre"></div><div class="btns"><button class="btn pri" onclick="doRenameJob()">Save</button><button class="btn" onclick="closeModal()">Cancel</button></div>');
+            modal('<h2>Edit job text</h2><label>Shown in the report above the photos</label><input id="jr" value="' + esc(it.title) + '"><div class="err" id="jre"></div><div class="btns"><button class="btn pri" onclick="doRenameJob()">Save</button><button class="btn" onclick="closeModal()">Cancel</button></div>');
           }
           function doRenameJob() {
             const it = itemById(view.item), t = $('jr').value.replace(/\s+/g, ' ').trim(), b = clean(t);
-            if (!b) return $('jre').textContent = 'Type a name';
-            if (S.items.some(i => i !== it && i.area === it.area && i.base === b)) return $('jre').textContent = 'Already exists';
-            it.title = t; it.base = b; save(); closeModal(); render();
+            if (!b) return $('jre').textContent = 'Type the job text';
+            if (!photosOf(it).length) {
+              if (S.items.some(i => i !== it && i.area === it.area && i.base === b)) return $('jre').textContent = 'Already exists';
+              it.base = b;
+            }
+            it.title = t; save(); closeModal(); render();
           }
           function toggleArchive() { const it = itemById(view.item); it.archived = !it.archived; save(); closeModal(); toast(it.archived ? 'Archived' : 'Restored'); closeItem(); }
           function delJob() {
@@ -897,16 +1185,109 @@ jobs:
           }
           function photoSheet(id) {
             const p = photos.find(x => x.id === id); if (!p) return;
+            const it = S.items.find(i => clean(i.area) === p.area && i.base === p.base);
             const s = thumbs[id];
-            modal('<h2><span class="pill ' + p.stage + '">' + p.stage.toUpperCase() + '</span> photo ' + p.n + '</h2>' +
+            modal('<h2><span class="pill ' + p.stage + '">' + p.stage.toUpperCase() + '</span> row ' + p.n + '</h2>' +
               (s && s !== 'x' ? '<img class="prev" src="' + s + '">' : '') +
               '<div class="btns"><button class="btn pri" onclick="Android.openPhoto(\'' + id + '\')">Open full size</button>' +
+              (it ? '<button class="btn" onclick="closeModal();shoot(\'' + it.id + '\',\'' + p.stage + '\',' + p.n + ',\'' + id + '\')">📷 Retake</button>' : '') +
               '<button class="btn red" onclick="confirmDel(\'' + id + '\')">Delete photo</button>' +
               '<button class="btn" onclick="closeModal()">Close</button></div>');
           }
           function confirmDel(id) {
             modal('<h2>Delete this photo?</h2><p>It will be removed from the phone.</p><div class="btns">' +
               '<button class="btn red" onclick="Android.deletePhoto(\'' + id + '\')">Yes, delete</button><button class="btn" onclick="closeModal()">Cancel</button></div>');
+          }
+
+          /* ---------- report (.docx built on the phone) ---------- */
+          let rep = { title: '', scope: 'week', area: 'All', sel: null, busy: false, done: null };
+          function openReport() {
+            const w = isoWeek(new Date());
+            rep.title = rep.title || ('Weekly Maintenance Report – Week ' + w);
+            rep.area = view.area; rep.sel = null; rep.done = null;
+            view.report = true; render(); window.scrollTo(0, 0);
+          }
+          function closeReport() { if (rep.busy) return; view.report = false; render(); }
+          function reportJobs() {
+            const ws = weekStart(Date.now());
+            return S.items.filter(it => photosOf(it).length && (rep.area === 'All' || it.area === rep.area))
+              .sort((a, b) => (S.areas.indexOf(a.area) - S.areas.indexOf(b.area)) || a.title.localeCompare(b.title, undefined, { numeric: true }))
+              .map(it => ({ it, week: photosOf(it).some(p => p.date >= ws) }));
+          }
+          function renderReport() {
+            const list = reportJobs();
+            if (!rep.sel) {
+              rep.sel = {};
+              list.forEach(j => { if (!j.it.archived && (rep.scope === 'all' || j.week)) rep.sel[j.it.id] = true; });
+            }
+            const n = list.filter(j => rep.sel[j.it.id]).length;
+            let h = '<div class="ibar"><button class="ib" onclick="closeReport()" aria-label="Back">←</button><div><div class="tt">Report</div><div class="al">.docx · Before / Maintenance / After</div></div></div>';
+            h += '<div class="sec"><label class="lbl">Title (top of the report, can be empty)</label><input class="inp" id="rt" value="' + esc(rep.title) + '" oninput="rep.title=this.value">' +
+              '<label class="lbl">Area</label><div class="seg">' + ['All'].concat(S.areas).map(a => '<button class="' + (rep.area === a ? 'on' : '') + '" data-ra="' + esc(a) + '">' + esc(a) + '</button>').join('') + '</div>' +
+              '<label class="lbl">Pre-select</label><div class="seg">' +
+              [['week', 'Shot this week'], ['all', 'All with photos']].map(o => '<button class="' + (rep.scope === o[0] ? 'on' : '') + '" onclick="rep.scope=\'' + o[0] + '\';rep.sel=null;renderReport()">' + o[1] + '</button>').join('') + '</div></div>';
+            h += '<div class="sec"><div class="sh"><b style="color:var(--ink)">Jobs in the report: ' + n + '</b><span style="flex:1"></span><button class="lnk" onclick="selAll(true)">All</button><button class="lnk" onclick="selAll(false)">None</button></div>';
+            let lastArea = null;
+            list.forEach(j => {
+              if (rep.area === 'All' && j.it.area !== lastArea) { lastArea = j.it.area; h += '<div class="al" style="margin:10px 0 2px">' + esc(lastArea) + '</div>'; }
+              const rc = new Set(photosOf(j.it).map(p => p.n)).size;
+              h += '<label class="chk"><input type="checkbox" data-rj="' + j.it.id + '"' + (rep.sel[j.it.id] ? ' checked' : '') + '><span>' + esc(j.it.title) +
+                '<small>' + rc + ' row' + (rc > 1 ? 's' : '') + ' · ' + photosOf(j.it).length + ' photos' + (j.week ? ' · this week' : '') + (j.it.archived ? ' · archived' : '') + '</small></span></label>';
+            });
+            if (!list.length) h += '<div class="empty" style="padding:20px">No jobs with photos yet.</div>';
+            h += '</div><div style="padding:6px 12px 30px"><div id="rprog" class="hint" style="margin:0 0 10px"></div>' +
+              '<button class="btn pri" style="width:100%" id="rbuild" onclick="buildReport()"' + (n ? '' : ' disabled') + '>📄 Build report (' + n + ' jobs)</button>' +
+              '<div id="rdone"></div></div>';
+            $('reportView').innerHTML = h;
+            $('reportView').querySelectorAll('[data-ra]').forEach(b => b.onclick = () => { rep.area = b.dataset.ra; rep.sel = null; renderReport(); });
+            $('reportView').querySelectorAll('[data-rj]').forEach(c => c.onchange = () => { rep.sel[c.dataset.rj] = c.checked; renderReport(); });
+            if (rep.done) showDone();
+          }
+          function selAll(v) { reportJobs().forEach(j => rep.sel[j.it.id] = v); renderReport(); }
+          function buildReport() {
+            if (rep.busy) return;
+            const list = reportJobs().filter(j => rep.sel[j.it.id]);
+            if (!list.length) return;
+            const multiArea = new Set(list.map(j => j.it.area)).size > 1;
+            const jobs = []; let lastArea = null;
+            list.forEach(j => {
+              const it = j.it;
+              const used = [...new Set(photosOf(it).map(p => p.n))].sort((a, b) => a - b);
+              jobs.push({
+                area: multiArea && it.area !== lastArea ? it.area : '',
+                caption: it.title,
+                rows: used.map(n => STAGES.map(s => { const p = slot(it, s, n); return p ? p.id : ''; }))
+              });
+              lastArea = it.area;
+            });
+            const d = new Date();
+            const ds = d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+            const spec = {
+              title: rep.title.trim(),
+              subtitle: rep.title.trim() ? ('Date: ' + String(d.getDate()).padStart(2, '0') + '/' + String(d.getMonth() + 1).padStart(2, '0') + '/' + d.getFullYear()) : '',
+              headers: ['BEFORE', 'MAINTENANCE', 'AFTER'],
+              fileName: clean('Maintenance report W' + isoWeek(d) + ' ' + ds) + '.docx',
+              jobs: jobs
+            };
+            if (!HAS || !Android.buildReport) return toast('Reports work only in the Android app');
+            rep.busy = true; rep.done = null;
+            $('rbuild').disabled = true; $('rprog').textContent = 'Preparing…'; $('rdone').innerHTML = '';
+            Android.buildReport(JSON.stringify(spec));
+          }
+          window.onReportProgress = function (done, total) {
+            const el = $('rprog'); if (el) el.textContent = 'Adding photos… ' + done + ' / ' + total;
+          };
+          window.onReportDone = function (ok, msg) {
+            rep.busy = false;
+            if (!ok) { toast('Report failed' + (msg ? ': ' + msg : '')); if ($('rbuild')) $('rbuild').disabled = false; if ($('rprog')) $('rprog').textContent = ''; return; }
+            rep.done = msg; if (view.report) renderReport();
+            toast('Report ready ✓');
+          };
+          function showDone() {
+            const el = $('rdone'); if (!el) return;
+            $('rprog').textContent = '';
+            el.innerHTML = '<div class="okbox"><b>Report ready ✓</b><br><small>Download/Maintenance/' + esc(rep.done) + '</small>' +
+              '<div class="btns"><button class="btn pri" onclick="Android.shareReport()">Send (email, WhatsApp…)</button><button class="btn" onclick="Android.openReport()">Open</button></div></div>';
           }
 
           /* ---------- self-update ---------- */
@@ -947,6 +1328,7 @@ jobs:
           /* Android back button */
           window.handleBack = function () {
             if ($('modal').innerHTML) { closeModal(); return true; }
+            if (view.report) { closeReport(); return true; }
             if (view.item) { closeItem(); return true; }
             if (view.q) { view.q = ''; $('q').value = ''; renderList(); return true; }
             return false;
