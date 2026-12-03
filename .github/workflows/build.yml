@@ -1615,7 +1615,19 @@ jobs:
             echo "::error::Secrets KEYSTORE_B64 and KEYSTORE_PASSWORD are missing. GitHub: Settings -> Secrets and variables -> Actions -> New repository secret."
             exit 1
           fi
-          printf '%s' "$KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > app/release.keystore
+          B64="$(printf '%s' "$KEYSTORE_B64" | tr -d ' \r\n\t')"
+          # Safe diagnostics (no secret values): length and a short fingerprint to compare with the handover
+          echo "KEYSTORE_B64: ${#B64} characters, fingerprint $(printf '%s' "$B64" | sha256sum | cut -c1-8)"
+          echo "KEYSTORE_PASSWORD: ${#KEYSTORE_PASSWORD} characters"
+          if ! printf '%s' "$B64" | base64 -d > app/release.keystore 2>/dev/null; then
+            echo "::error::KEYSTORE_B64 is not valid base64. Paste the long line again, nothing else."
+            exit 1
+          fi
+          if ! keytool -list -keystore app/release.keystore -storepass "$KEYSTORE_PASSWORD" -alias "$KEY_ALIAS" > /dev/null 2>&1; then
+            echo "::error::Secrets do not open the signing key. Check that KEYSTORE_B64 holds only the long line and KEYSTORE_PASSWORD only the password (they may be swapped)."
+            exit 1
+          fi
+          echo "Signing key OK"
 
       - name: Build APK
         env:
